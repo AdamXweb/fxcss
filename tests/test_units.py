@@ -616,6 +616,22 @@ class HarnessMarksTests(unittest.TestCase):
         self.assertIn("browser-window-before-show", core.CLEAR_AUTOMATION_CUE)
 
 
+class TransientScrollbarTests(unittest.TestCase):
+    def test_every_profile_ends_the_overlay_scrollbar_fade_at_once(self):
+        # Windows keeps an overlay scrollbar up for 2.5 s after its content
+        # changes, longer than a capture's two-matching-frames wait, so the
+        # same view was saved with it in one run and without it in the next.
+        from fxcss import core
+        with tempfile.TemporaryDirectory() as td:
+            theme = Path(td) / "theme"
+            (theme / "chrome").mkdir(parents=True)
+            (theme / "chrome" / "userChrome.css").write_text("#nav-bar { }\n", encoding="utf-8")
+            core.build_profile(theme, Path(td) / "profile")
+            prefs = (Path(td) / "profile" / "user.js").read_text(encoding="utf-8")
+        self.assertIn('user_pref("ui.scrollbarFadeBeginDelay", 0);', prefs)
+        self.assertIn('user_pref("ui.scrollbarFadeDuration", 0);', prefs)
+
+
 class SessionCleanupTests(unittest.TestCase):
     def test_system_access_is_enabled_only_for_the_owned_browser(self):
         import os

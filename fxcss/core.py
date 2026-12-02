@@ -298,6 +298,14 @@ user_pref("accessibility.typeaheadfind.flashBar", 0);
 // its contents depend on what happened to be selected.
 user_pref("accessibility.typeaheadfind.prefillwithselection", false);
 user_pref("browser.findbar.prefillWithSelection", false);
+// An overlay scrollbar shows when its content changes and then fades out --
+// after 2.5 s on Windows, which is longer than a capture waits for a view to
+// stop changing. Two frames half a second apart could both hold the scrollbar
+// and pass as settled, so one run saved the History sidebar with a scrollbar
+// and the next saved it without. Ending the fade at once leaves the resting
+// state, which is what a person sees when they are not scrolling.
+user_pref("ui.scrollbarFadeBeginDelay", 0);
+user_pref("ui.scrollbarFadeDuration", 0);
 user_pref("browser.search.region", "US");
 user_pref("signon.rememberSignons", false);
 user_pref("browser.toolbars.bookmarks.visibility", "always");
