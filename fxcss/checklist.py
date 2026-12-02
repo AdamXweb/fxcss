@@ -17,7 +17,8 @@ three states, each with its evidence:
 
 Nothing here is applied. Preference files outside ``configuration/user.js``
 are listed with their pref names so a person can choose them with
-``--prefs``; README prose and CSS ``-moz-pref`` toggles are only reported.
+``--prefs`` (on ``install``, or on ``try`` for the throwaway profile); README
+prose and CSS ``-moz-pref`` toggles are only reported.
 That is deliberate: a crawler that applies every pref-like string it finds
 would set things nobody asked for, and a copy operation that calls itself
 "configured" would be a lie a person acts on.
@@ -178,11 +179,15 @@ def _sentences(text):
     return re.split(r"(?<=[.!?\n])\s+", text)
 
 
-def build(repo_root, theme_root=None, plan=None, applied_pref_files=()):
+def build(repo_root, theme_root=None, plan=None, applied_pref_files=(),
+          throwaway=False):
     """The checklist: [{item, state, evidence, note}], required first.
 
     `applied_pref_files` are repository-relative preference files the
-    person chose with --prefs; those are reported as applied.
+    person chose with --prefs; those are reported as applied. `throwaway`
+    words the preference rows for a test drive, where prefs go into a
+    profile that is deleted afterwards rather than into a block of the
+    person's own user.js.
     """
     repo_root = Path(repo_root)
     theme_root = Path(theme_root) if theme_root else repo_root
@@ -206,16 +211,24 @@ def build(repo_root, theme_root=None, plan=None, applied_pref_files=()):
                 state = "optional"
         # What fxcss is about to write into user.js is named in full: five
         # names and an ellipsis would let the sixth change a profile unseen.
-        shown = entry["names"] if state == "applied" else entry["names"][:5]
+        # A throwaway profile has nothing to protect, so its list stays short.
+        in_full = state == "applied" and not throwaway
+        shown = entry["names"] if in_full else entry["names"][:5]
         preview = ", ".join(shown) + (" …" if len(shown) < entry["count"] else "")
         items.append({
             "item": f"preferences in {_printable(entry['path'])} ({_pl(entry['count'], 'pref')}: {preview})",
             "state": state,
             "evidence": entry["path"],
-            "note": ("fxcss writes these into its own block of user.js" if state == "applied" else
-                     f"not applied; `--prefs {_printable(entry['path'])}` adds them to the managed block"),
+            "note": (("set in the throwaway profile" if throwaway else
+                      "fxcss writes these into its own block of user.js")
+                     if state == "applied" else
+                     f"not applied; `--prefs {_printable(entry['path'])}` "
+                     + ("sets them in the throwaway profile" if throwaway else
+                        "adds them to the managed block")),
             "pref_file": entry["path"],
             "names": entry["names"],
+            "where": "in the throwaway profile" if throwaway else "in fxcss's own block",
+            "in_full": in_full,
         })
 
     loaders, ext_configs, fonts = [], [], []
@@ -330,15 +343,15 @@ def render(items, indent="  "):
         note = item.get("note")
         if names and item["state"] == "applied":
             # Said once, beside the row, rather than as a line of its own.
-            text += "  " + style.muted("in fxcss's own block")
+            text += "  " + style.muted(item.get("where") or "in fxcss's own block")
             note = None
         wrapped = style.wrap(text, indent=text_indent) if style._visible(text) == text else [text]
         lines.append(head + wrapped[0].lstrip())
         lines.extend(wrapped[1:])
         if names:
-            # Every pref fxcss will write is named; files it only reports
-            # are summarised.
-            listed = names if item["state"] == "applied" else names[:5]
+            # Every pref fxcss will write into a person's profile is named;
+            # files it only reports, or sets for a test drive, are summarised.
+            listed = names if item.get("in_full", item["state"] == "applied") else names[:5]
             shown = f" {style.DOT} ".join(listed)
             if len(names) > len(listed):
                 shown += f" {style.DOT} {style.ELLIPSIS} and {len(names) - len(listed)} more"

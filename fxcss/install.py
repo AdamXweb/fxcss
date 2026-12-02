@@ -464,6 +464,24 @@ def user_js_body(theme_root, pref_files=None, repo_root=None):
     return sanitize_block_body(body)
 
 
+def chosen_prefs_text(repo_root, pref_files):
+    """The shipped preference files a person chose, as one user.js fragment.
+
+    For a throwaway profile (`fxcss try --prefs`), where nothing has to be
+    read back or removed later: each file as shipped, under a comment naming
+    it. A path that strays outside the repository, or is not a file, is left
+    out, as `user_js_body` leaves it out of an installation.
+    """
+    parts = []
+    for relative in pref_files or []:
+        path = safe_theme_path(repo_root, relative)
+        if path is None or not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace").rstrip("\n")
+        parts.append(f"/* fxcss: from the theme's {_printable(str(relative))} */\n{text}\n")
+    return "\n".join(parts)
+
+
 def safe_theme_path(theme_root, relative):
     """`theme_root/relative`, or None when `relative` strays outside it."""
     text = str(relative or "")

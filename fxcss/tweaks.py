@@ -349,15 +349,10 @@ def sheet_path_for_doc(theme: Path, sheet: Path):
 
 def readme_flags(theme: Path):
     """The theme README's documented install flags, if any."""
-    from .fetch import FLAG_LINE
+    from .fetch import flag_entries
     for name in ("README.md", "readme.md", "README", "README.rst"):
         path = theme / name
         if not path.is_file():
             continue
-        found = []
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            match = FLAG_LINE.match(line)
-            if match:
-                found.append({"flag": match.group(1), "text": match.group(2)})
-        return found[:20]
+        return flag_entries(path.read_text(encoding="utf-8", errors="replace"))[:20]
     return []

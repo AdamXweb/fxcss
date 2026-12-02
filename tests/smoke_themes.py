@@ -79,6 +79,58 @@ def check_custom_chrome_preview(theme, firefox):
         assert reloaded == "reloaded", reloaded
 
 
+AUTOMATION_MARKS = '''
+    return Array.from(Services.wm.getEnumerator("navigator:browser"), win => {
+        const field = win.document.querySelector("#urlbar-background, .urlbar-background");
+        return {marked: win.document.documentElement.hasAttribute("remotecontrol"),
+                image: field ? win.getComputedStyle(field).backgroundImage : null};
+    });
+'''
+
+
+def automation_marks(session, windows, attempts=60):
+    """Poll until `windows` browser windows exist and none carries the marking."""
+    for _ in range(attempts):
+        marks = session.m.script(AUTOMATION_MARKS)
+        if len(marks) == windows and all(
+                not mark["marked"] and mark["image"] is not None
+                and "repeating-linear-gradient" not in mark["image"] for mark in marks):
+            break
+        time.sleep(0.25)
+    return marks
+
+
+def check_automation_marks(root, firefox):
+    """A theme that leaves the address bar alone must preview without the hatch
+    Firefox paints across it while a session is under remote control.
+
+    Firefox marks each browser window as it loads and again whenever a
+    DevTools socket opens, so the check covers the first window, a re-mark,
+    and a window opened afterwards.
+    """
+    theme = root / "plain"
+    (theme / "chrome").mkdir(parents=True)
+    (theme / "chrome" / "userChrome.css").write_text(
+        ":root { --fxcss-plain: loaded; }\n", encoding="utf-8")
+    clean = {"marked": False}
+    with core.Session(theme, firefox) as session:
+        session.setup_window()
+        loaded = wait_for_property(session, "--fxcss-plain", "loaded")
+        assert loaded == "loaded", loaded
+        marks = automation_marks(session, 1)
+        assert [{"marked": m["marked"]} for m in marks] == [clean], marks
+        assert "repeating-linear-gradient" not in marks[0]["image"], marks
+        session.m.script('Services.obs.notifyObservers(null, "devtools-socket");')
+        time.sleep(0.5)
+        marks = automation_marks(session, 1, attempts=1)
+        assert not marks[0]["marked"], marks
+        session.m.script(core.OPEN_PRIVATE)
+        marks = automation_marks(session, 2)
+        assert len(marks) == 2 and not any(m["marked"] for m in marks), marks
+        assert all(m["image"] is not None and "repeating-linear-gradient" not in m["image"]
+                   for m in marks), marks
+
+
 def main():
     firefox = core.find_firefox()
     with tempfile.TemporaryDirectory(prefix="fxcss-layout-smoke-") as td:
@@ -92,6 +144,8 @@ def main():
             print(f"{theme.name}: styling loaded and clean removal restored the empty profile", flush=True)
         check_custom_chrome_preview(themes[-1], firefox)
         print("shipped custom chrome: the theme's own customChrome.css survived preview and live reload", flush=True)
+        check_automation_marks(root, firefox)
+        print("automation marks: no remote-control hatch on the address bar in the first, re-marked or private window", flush=True)
 
 
 if __name__ == "__main__":

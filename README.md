@@ -73,6 +73,7 @@ repository to `fxcss try`.
 ```bash
 fxcss try adamXweb/WhiteSurFirefoxThemeMacOS
 fxcss try github.com/owner/theme --with compact-tabs
+fxcss try owner/theme --prefs user.js   # also set a preference file it ships
 fxcss try owner/theme --info            # report what's there, launch nothing
 fxcss try ~/src/my-theme                # a theme folder on this computer
 ```
@@ -109,7 +110,7 @@ It reports what it found before doing anything:
     …
 
   Setup beyond the files  1 automatic · 3 to check
-    ✓ automatic  3 prefs in configuration/user.js  in fxcss's own block
+    ✓ automatic  3 prefs in configuration/user.js  in the throwaway profile
     ! check      Firefox's native vertical tabs
                  a setting in Firefox's own sidebar options
     …
@@ -126,9 +127,13 @@ SHA. A browser URL for a branch or folder
 (`https://github.com/owner/theme/tree/photon-style/themes/one`) is read as
 meaning that branch and that folder, and the branch is then *tracked* rather
 than pinned. `--with name,name` layers on the theme's optional stylesheets so
-you can see a variant without hunting through install flags. `--shot dir`
-captures the standard screenshots instead of opening a window, and `--keep dir`
-leaves the download behind so you can start editing it with `watch`.
+you can see a variant without hunting through install flags. `--prefs user.js`
+also sets a preference file the theme ships outside `configuration/user.js`:
+plenty of themes switch their rules on from one, and look like stock Firefox
+without it. When a theme ships one and you have not chosen it, `try` says so
+once Firefox is up. `--shot dir` captures the standard screenshots instead of
+opening a window, and `--keep dir` leaves the download behind so you can start
+editing it with `watch`.
 
 #### How the theme is found
 
@@ -158,7 +163,8 @@ files, read from the files it ships and its README — preference files outside
 `configuration/user.js` (with their pref names), `.uc.js` scripts that need a
 userChrome.js loader, extension settings to import, fonts, forks and platform
 effects. Each item is *required*, *optional* or *unknown*, with the evidence.
-Nothing on it is applied automatically; see `install --prefs` below.
+Nothing on it is applied automatically: `try --prefs` sets a listed preference
+file in the throwaway profile, and `install --prefs` (below) writes it to yours.
 
 #### Private repositories, other hosts and local folders
 

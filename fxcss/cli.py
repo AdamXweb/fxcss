@@ -606,8 +606,12 @@ def _sheet_ids(chosen, facts):
     return list(_sheet_paths(chosen, facts).values())
 
 
-def _choose_prefs(raw, repo_root, theme_root):
-    """--prefs values to repository-relative preference files, or an error."""
+def _choose_prefs(raw, repo_root, theme_root, announce=True):
+    """--prefs values to repository-relative preference files, or an error.
+
+    `announce` previews each file's pref names; `try` leaves that to the
+    setup checklist it prints anyway, which has a row for each file.
+    """
     from . import checklist
 
     wanted = [w.strip().replace("\\", "/") for w in (raw or "").split(",") if w.strip()]
@@ -619,7 +623,7 @@ def _choose_prefs(raw, repo_root, theme_root):
         print(f"error: no preference file at {', '.join(missing)}; the theme ships: "
               f"{', '.join(sorted(available)) or 'none'}", file=sys.stderr)
         return None
-    for path in wanted:
+    for path in wanted if announce else ():
         names = available[path]["names"]
         shown = ", ".join(names[:8]) + (f", … and {len(names) - 8} more" if len(names) > 8 else "")
         print(f"  --prefs {path}: {_pl(len(names), 'pref')} will join the fxcss block: {shown}")
@@ -678,8 +682,37 @@ def _source_rows(plan, facts, found, remote):
 
 
 def _checklist_items(repo_root, theme_root, plan, pref_files):
+    """The setup checklist as `try` words it: prefs go to a throwaway profile."""
     from . import checklist
-    return checklist.build(repo_root, theme_root, plan, applied_pref_files=pref_files)
+    return checklist.build(repo_root, theme_root, plan, applied_pref_files=pref_files,
+                           throwaway=True)
+
+
+def _unset_prefs_hint(items):
+    """One line for a test drive that left shipped preference files unset.
+
+    Plenty of themes switch their rules on from a user.js of their own, and
+    without it the window that opens can look like stock Firefox. The setup
+    checklist says so, but it has scrolled past by the time Firefox is up.
+    """
+    from .install import _printable
+    # A profile's prefs live in a file called user.js; anything else counts
+    # only when the theme calls it required. That keeps an autoconfig loader's
+    # defaults/pref file, which no profile reads, from being suggested.
+    unset = [item for item in items
+             if item.get("pref_file") and item["state"] != "applied"
+             and (item["state"] == "required"
+                  or Path(item["pref_file"]).name.lower() == "user.js")]
+    if not unset:
+        return None
+    # The file a README most often means, when the theme ships several.
+    named = next((item for item in unset if item["pref_file"] == "user.js"), unset[0])
+    path = _printable(named["pref_file"])
+    if len(unset) == 1:
+        return (f"Not set: {path} ({_pl(len(named['names']), 'pref')}). If the theme "
+                f"looks unfinished, add --prefs {path}")
+    return (f"Not set: the {len(unset)} preference files the theme ships. If it looks "
+            f"unfinished, add the ones it needs, such as --prefs {path}")
 
 
 def _report_checklist(repo_root, theme_root, plan, pref_files):
@@ -737,6 +770,9 @@ def cmd_try(args):
         plan, theme_root = planned
 
         from . import style
+        pref_files = _choose_prefs(args.prefs, plan["repo_root"], theme_root, announce=False)
+        if pref_files is None:
+            return 2
         facts = fetch.describe(plan["repo_root"], theme_root, plan)
         found = _inventory_report(theme_root, facts, strict=False, force=True, quiet=True)
         print()
@@ -751,7 +787,8 @@ def cmd_try(args):
                                      f"{len(names)} {style.DOT} layer any on with --with name,name"))
             for line in style.column_groups(names, groups, indent=4, numbered=False):
                 print(line)
-        if checklist_items := _checklist_items(plan["repo_root"], theme_root, plan, []):
+        if checklist_items := _checklist_items(plan["repo_root"], theme_root, plan,
+                                               pref_files):
             print()
             from . import checklist
             for line in checklist.render(checklist_items):
@@ -786,9 +823,12 @@ def cmd_try(args):
             return 0
 
         firefox = choose_firefox(args.firefox)
+        from . import install
         session = core.Session(theme_root, firefox, dark=args.dark,
                                native_menus=args.native_menus,
-                               devtools=not args.no_devtools)
+                               devtools=not args.no_devtools,
+                               theme_prefs=install.chosen_prefs_text(
+                                   plan["repo_root"], pref_files))
         if chosen:
             fetch.apply_variants(session.profile, chosen)
             print(f"  layering on: {', '.join(c.stem for c in chosen)}")
@@ -799,6 +839,10 @@ def cmd_try(args):
             version = session.info()["version"]
             print(f"\n  Firefox {version} — this is a throwaway profile; your own "
                   f"Firefox\n  profile has not been touched.")
+            # Someone who passed --prefs has made their choice of files.
+            if args.prefs is None and (hint := _unset_prefs_hint(checklist_items)):
+                for line in style.wrap(hint, indent=2):
+                    print(style.muted(line))
             if args.shot:
                 core.capture_views(session, args.shot.resolve())
                 print(f"\n  wrote screenshots to {args.shot}")
@@ -3193,6 +3237,10 @@ def build_parser():
                     help="use the latest commit rather than the latest release")
     tr.add_argument("--with", dest="with_sheets", default=None, metavar="NAME[,NAME]",
                     help="also load named optional stylesheets")
+    tr.add_argument("--prefs", default=None, metavar="FILE[,FILE]",
+                    help="also set these shipped preference files (paths relative to "
+                         "the repository, e.g. user.js or config/user.js) in the "
+                         "throwaway profile")
     _layout_options(tr)
     tr.add_argument("--dark", action="store_true", help="start in dark mode")
     tr.add_argument("--shot", type=Path, default=None,

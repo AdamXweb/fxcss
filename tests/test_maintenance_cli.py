@@ -426,6 +426,146 @@ class ChecklistTests(unittest.TestCase):
             self.assertTrue(checklist.complete([]))
 
 
+class TryPrefsTests(unittest.TestCase):
+    """`try --prefs` sets a shipped preference file in the throwaway profile.
+
+    A theme that switches its rules on from its own root user.js used to
+    preview as stock Firefox, while the setup checklist `try` printed
+    suggested a --prefs option only `install` had.
+    """
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        many = "".join(f'user_pref("root.pref.{n}", true);\n' for n in range(8))
+        self.theme = _write(Path(self.temp.name) / "theme", {
+            "chrome/userChrome.css": '@media -moz-pref("root.pref.0") { #nav-bar { } }\n',
+            "configuration/user.js": 'user_pref("configured.one", 1);\n',
+            "user.js": many,
+        })
+
+    def run_try(self, *argv, launch=False):
+        from fxcss import core
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(os.environ, {"NO_COLOR": "1", "COLUMNS": "100"}))
+            stack.enter_context(contextlib.redirect_stdout(out))
+            stack.enter_context(contextlib.redirect_stderr(err))
+            session = None
+            if launch:
+                stack.enter_context(mock.patch.object(cli, "choose_firefox", return_value="fake"))
+                stack.enter_context(mock.patch.object(cli, "_apply_toolbar"))
+                stack.enter_context(mock.patch.object(core, "capture_views"))
+                session = stack.enter_context(mock.patch.object(core, "Session"))
+                session.return_value.__enter__.return_value = session.return_value
+                session.return_value.info.return_value = {"version": "161.0"}
+                argv += ("--shot", str(Path(self.temp.name) / "shots"))
+            code = cli.main(["try", str(self.theme), *argv])
+        return code, " ".join(out.getvalue().split()), err.getvalue(), session
+
+    def test_the_chosen_file_reaches_the_throwaway_profile(self):
+        code, out, _, session = self.run_try("--prefs", "user.js", launch=True)
+        self.assertEqual(code, 0)
+        prefs = session.call_args.kwargs["theme_prefs"]
+        self.assertIn("/* fxcss: from the theme's user.js */", prefs)
+        for number in range(8):
+            self.assertIn(f'user_pref("root.pref.{number}", true);', prefs)
+        self.assertNotIn("Not set:", out)
+
+    def test_an_unset_file_is_named_once_firefox_is_up(self):
+        code, out, _, session = self.run_try(launch=True)
+        self.assertEqual(code, 0)
+        self.assertFalse(session.call_args.kwargs["theme_prefs"])
+        self.assertIn("Not set: user.js (8 prefs). If the theme looks unfinished, "
+                      "add --prefs user.js", out)
+
+    def test_the_hint_names_only_files_a_profile_would_read(self):
+        _write(self.theme, {
+            # An autoconfig loader's defaults: listed on the checklist, but
+            # not something to put in a profile's user.js.
+            "loader/defaults/pref/config-prefs.js": 'pref("general.config.obscure_value", 0);\n',
+            "prefs/required.js": 'user_pref("needed.one", 1);\n',
+        })
+        items = cli._checklist_items(self.theme, self.theme, None, [])
+        self.assertEqual(sorted(i["pref_file"] for i in items if i.get("pref_file")),
+                         ["configuration/user.js", "loader/defaults/pref/config-prefs.js",
+                          "prefs/required.js", "user.js"])
+        self.assertEqual(cli._unset_prefs_hint(items),
+                         "Not set: the 2 preference files the theme ships. If it looks "
+                         "unfinished, add the ones it needs, such as --prefs user.js")
+        only_loader = [i for i in items if i.get("pref_file", "").startswith("loader/")]
+        self.assertIsNone(cli._unset_prefs_hint(only_loader))
+        # Choosing any file is a choice made: no reminder about the rest.
+        code, out, _, _ = self.run_try("--prefs", "prefs/required.js", launch=True)
+        self.assertEqual(code, 0)
+        self.assertNotIn("Not set:", out)
+
+    def test_the_checklist_is_worded_for_a_test_drive(self):
+        code, out, _, _ = self.run_try("--info")
+        self.assertEqual(code, 0)
+        self.assertIn("not applied; `--prefs user.js` sets them in the throwaway profile", out)
+        self.assertNotIn("managed block", out)
+        code, out, _, _ = self.run_try("--info", "--prefs", "user.js")
+        self.assertEqual(code, 0)
+        self.assertIn("8 prefs in user.js in the throwaway profile", out)
+        self.assertIn("1 pref in configuration/user.js in the throwaway profile", out)
+        # Nothing of the person's is written, so the names stay a summary.
+        self.assertIn("root.pref.4", out)
+        self.assertNotIn("root.pref.5", out)
+        self.assertNotIn("not applied", out)
+
+    def test_install_keeps_its_own_wording_and_names_every_pref(self):
+        items = checklist.build(self.theme, self.theme, applied_pref_files=["user.js"])
+        chosen = [i for i in items if i.get("pref_file") == "user.js"][0]
+        self.assertEqual(chosen["note"], "fxcss writes these into its own block of user.js")
+        with mock.patch.dict(os.environ, {"NO_COLOR": "1", "COLUMNS": "100"}):
+            rendered = " ".join(" ".join(checklist.render(items)).split())
+        self.assertIn("in fxcss's own block", rendered)
+        self.assertIn("root.pref.7", rendered)
+        unchosen = [i for i in checklist.build(self.theme, self.theme)
+                    if i.get("pref_file") == "user.js"][0]
+        self.assertIn("adds them to the managed block", unchosen["note"])
+
+    def test_a_file_the_theme_does_not_ship_is_refused(self):
+        code, _, err, _ = self.run_try("--info", "--prefs", "nope.js")
+        self.assertEqual(code, 2)
+        self.assertIn("no preference file at nope.js; the theme ships: "
+                      "configuration/user.js, user.js", err)
+
+    def test_harness_prefs_come_after_the_themes(self):
+        # Where two lines set one pref the later wins: a theme must not be
+        # able to move the Marionette port the session connects on.
+        from fxcss import core
+        profile = Path(self.temp.name) / "profile"
+        core.build_profile(self.theme, profile, port=4242, theme_prefs=(
+            'user_pref("marionette.port", 1);\nuser_pref("root.pref.0", true);'))
+        written = (profile / "user.js").read_text(encoding="utf-8")
+        self.assertLess(written.index('user_pref("configured.one", 1);'),
+                        written.index('user_pref("root.pref.0", true);'))
+        self.assertLess(written.index('user_pref("root.pref.0", true);\n'),
+                        written.index('user_pref("marionette.port", 4242);'))
+        self.assertLess(written.index('user_pref("marionette.port", 1);'),
+                        written.index('user_pref("marionette.port", 4242);'))
+
+    def test_only_files_inside_the_repository_are_read(self):
+        outside = Path(self.temp.name) / "outside.js"
+        outside.write_text('user_pref("outside.one", 1);\n', encoding="utf-8")
+        text = install.chosen_prefs_text(self.theme, ["../outside.js", "missing.js", "user.js"])
+        self.assertNotIn("outside.one", text)
+        self.assertEqual(text.count("/* fxcss: from the theme's"), 1)
+        self.assertEqual(install.chosen_prefs_text(self.theme, []), "")
+
+    def test_capture_sessions_started_later_get_the_same_prefs(self):
+        import inspect
+        from fxcss import core
+        # A capture run starts a short dedicated session for each view that
+        # would contaminate the others; every one must be set up like the first.
+        source = inspect.getsource(core._capture_views)
+        started = source.count("with Session(session.repo, session.firefox")
+        self.assertGreaterEqual(started, 5)
+        self.assertEqual(source.count("theme_prefs=theme_prefs"), started)
+
+
 class InitLayoutTests(unittest.TestCase):
     def assert_preview_triggers_cover_all_dependencies(self, workflows):
         for name in ("pr-preview.yml", "readme-previews.yml"):
