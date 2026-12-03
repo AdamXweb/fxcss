@@ -1370,18 +1370,168 @@ win.OpenBrowserWindow({private: true});
 return true;
 """
 
-PRIVATE_READY = """
-const win = Services.wm.getMostRecentWindow("navigator:browser");
-win.moveTo(0, 0);
-win.resizeTo(arguments[0], arguments[1]);
-return win.document.documentElement.getAttribute("privatebrowsingmode");
+# Whether the newest browser window is a private one that can take a page load.
+# A new window's browser starts on a blank placeholder and only then loads the
+# window's own first page, about:privatebrowsing. A load started before that
+# page has finished either throws (no remote tab yet), is overtaken by it, or
+# lands beside it in session history -- which of those depends on timing. Any
+# error while the window is half built reads as not ready rather than failing.
+PRIVATE_WINDOW_STATE = """
+const state = {ready: false, mode: null, connected: false, attached: false,
+               document: null, loading: null};
+try {
+  const win = Services.wm.getMostRecentWindow("navigator:browser");
+  const browser = win.gBrowser?.selectedBrowser;
+  const context = browser?.browsingContext;
+  state.mode = win.document.documentElement.getAttribute("privatebrowsingmode");
+  state.connected = !!browser?.isConnected;
+  state.attached = !!browser &&
+    (!browser.isRemoteBrowser || !!browser.frameLoader?.remoteTab);
+  state.document = (context && !context.isDiscarded &&
+                    context.currentWindowGlobal?.documentURI?.spec) || null;
+  state.loading = browser?.webProgress?.isLoadingDocument ?? null;
+  state.ready = !!(state.mode && state.connected && state.attached &&
+                   state.document && state.document !== "about:blank" &&
+                   state.loading === false);
+} catch (e) {
+  state.error = String(e);
+}
+return state;
 """
 
-CLOSE_WINDOW = """
+# Replaces the current session-history entry instead of adding one, so the
+# window keeps the single entry -- and the disabled Back button -- of a private
+# window that has just been opened.
+NAVIGATE_REPLACING = """
+const [url] = arguments;
 const win = Services.wm.getMostRecentWindow("navigator:browser");
-win.close();
+const sp = Services.scriptSecurityManager.getSystemPrincipal();
+win.gBrowser.selectedBrowser.loadURI(Services.io.newURI(url), {
+  triggeringPrincipal: sp,
+  loadFlags: Ci.nsIWebNavigation.LOAD_FLAGS_REPLACE_HISTORY,
+});
 return true;
 """
+
+# Private windows only, found by what they are rather than by being the newest
+# window: one that never became usable must not take the main window with it.
+CLOSE_PRIVATE_WINDOWS = """
+let closed = 0;
+for (const win of Services.wm.getEnumerator(null)) {
+  try {
+    if (win.docShell.QueryInterface(Ci.nsILoadContext).usePrivateBrowsing) {
+      win.close();
+      closed++;
+    }
+  } catch (e) {}
+}
+return closed;
+"""
+
+# Seconds a new private window gets to show its first page, and then the
+# fixture page. It needs a content process of its own, and on a busy machine
+# that has taken longer than the 3.5s this step used to sleep for.
+PRIVATE_WINDOW_TIMEOUT = 30
+
+
+def _wait_for_private_window(m, deadline):
+    """Poll until the newest window is a private one showing its first page.
+
+    Returns the last state read; its `ready` is True unless the deadline passed.
+    """
+    while True:
+        state = m.script(PRIVATE_WINDOW_STATE) or {}
+        if state.get("ready") is True or time.monotonic() >= deadline:
+            return state
+        time.sleep(0.25)
+
+
+def _show_private_fixture(session, before, timeout=PRIVATE_WINDOW_TIMEOUT):
+    """Bring the private window that was just opened to a known local page.
+
+    Returns None once it is ready for its screenshot, or the reason it is not.
+    `before` is the window handles that existed before it was opened.
+    """
+    m = session.m
+    url, title = session.urls["start.html"], SAMPLE_PAGES["start.html"][0]
+    deadline = time.monotonic() + timeout
+    switched = False
+    while True:
+        state = _wait_for_private_window(m, deadline)
+        if state.get("ready") is not True:
+            return f"private window was not ready in {timeout}s: {state}"
+        if not switched:
+            opened = [h for h in m.command("WebDriver:GetWindowHandles") if h not in before]
+            if not opened:
+                return "private window did not open"
+            # Marionette screenshots the window it is *switched to*, not the
+            # most recently opened one, so opening a window is not enough --
+            # without the switch this captured the original window again and
+            # looked like the view was simply duplicated.
+            m.command("WebDriver:SwitchToWindow", {"handle": opened[0]})
+            # Harness sheets are loaded per window, so a newly opened one
+            # starts without them and would show the automation icons.
+            session.apply_harness_css()
+            m.script(RESIZE, [WINDOW_WIDTH, WINDOW_HEIGHT])
+            switched = True
+        # Load a known local page rather than leaving about:privatebrowsing up.
+        # That page is tall enough to need a scrollbar in some runs and not
+        # others, and a 2px scrollbar appearing is a real pixel difference. The
+        # private chrome is what this view is for; the content is incidental.
+        try:
+            m.script(NAVIGATE_REPLACING, [url])
+            break
+        except MarionetteError as exc:
+            # The same race as the main window's first load (_is_startup_race):
+            # the state read above can be a moment out of date.
+            if not _is_startup_race(exc):
+                raise
+            if time.monotonic() >= deadline:
+                return f"private window could not start a page load in {timeout}s: {exc}"
+            print("  note: private window was not ready for a page load; "
+                  "waiting for it again", flush=True)
+            time.sleep(0.25)
+    # A loading page can paint the same frame twice, so _shot's stability check
+    # cannot establish that navigation finished (see _wait_for_fixture_pages).
+    deadline = time.monotonic() + timeout
+    while True:
+        pages = m.script(FIXTURE_PAGES_STATE)
+        if _fixture_pages_loaded(pages, [(url, title)]):
+            break
+        if time.monotonic() >= deadline:
+            return f"private window did not load its page in {timeout}s: {pages}"
+        time.sleep(0.25)
+    # The tab's loading indicator and the toolbar buttons settle after the load.
+    time.sleep(3.0)
+    return None
+
+
+def _capture_private_view(session, outdir, coverage, timeout=PRIVATE_WINDOW_TIMEOUT):
+    """Capture a private window: a separate window with its own styling.
+
+    Plenty of themes style it and never look at it again. Nothing that goes
+    wrong while the window is being prepared ends the run: the view is skipped
+    with its reason, the window is closed and the remaining views carry on.
+    """
+    name = "extra-08-private"
+    m = session.m
+    before = set(m.command("WebDriver:GetWindowHandles"))
+    try:
+        m.script(OPEN_PRIVATE)
+        problem = _show_private_fixture(session, before, timeout)
+    except MarionetteError as exc:
+        problem = f"private window could not be prepared: {str(exc)[:200]}"
+    if problem:
+        coverage["failed"][name] = problem
+        print(f"  note: {problem}; skipping that view", flush=True)
+    else:
+        _shot(m, outdir, name, layout=True)
+    m.script(CLOSE_PRIVATE_WINDOWS)
+    time.sleep(1.5)
+    remaining = m.command("WebDriver:GetWindowHandles")
+    if remaining:
+        m.command("WebDriver:SwitchToWindow", {"handle": remaining[0]})
+
 
 NAVIGATE = """
 const [url] = arguments;
@@ -2112,38 +2262,7 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
 
     # A private window is a separate window with its own styling; plenty of
     # themes style it and never look at it again.
-    #
-    # Marionette screenshots the window it is *switched to*, not the most
-    # recently opened one, so opening a window is not enough -- without the
-    # switch this captured the original window again and looked like the view
-    # was simply duplicated.
-    before = set(m.command("WebDriver:GetWindowHandles"))
-    m.script(OPEN_PRIVATE)
-    time.sleep(3.5)
-    opened = [h for h in m.command("WebDriver:GetWindowHandles") if h not in before]
-    if opened:
-        m.command("WebDriver:SwitchToWindow", {"handle": opened[0]})
-        # Harness sheets are loaded per window, so a newly opened one starts
-        # without them and would show the automation icons.
-        session.apply_harness_css()
-        mode = m.script(PRIVATE_READY, [WINDOW_WIDTH, WINDOW_HEIGHT])
-        # Load a known local page rather than leaving about:privatebrowsing up.
-        # That page is tall enough to need a scrollbar in some runs and not
-        # others, and a 2px scrollbar appearing is a real pixel difference. The
-        # private chrome is what this view is for; the content is incidental.
-        m.script(NAVIGATE, [session.urls["start.html"]])
-        time.sleep(3.0)
-        if mode:
-            _shot(m, outdir, "extra-08-private", layout=True)
-        else:
-            print("  note: new window is not private; skipping that view", flush=True)
-        m.script(CLOSE_WINDOW)
-        time.sleep(1.5)
-        remaining = m.command("WebDriver:GetWindowHandles")
-        if remaining:
-            m.command("WebDriver:SwitchToWindow", {"handle": remaining[0]})
-    else:
-        print("  note: private window did not open; skipping that view", flush=True)
+    _capture_private_view(session, outdir, coverage)
 
     # Density, direction, the sidebar and customize mode are in-window states
     # of the same browser, captured once each. Every one restores what it
