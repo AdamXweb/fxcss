@@ -993,7 +993,9 @@ mode — and three that a theme is most likely to have never been tested in:
 
 - **Sidebar — bookmarks and history.** Both panels, with their trees expanded,
   because a fresh profile shows them collapsed and a collapsed panel has almost
-  nothing in it to style.
+  nothing in it to style. History is grouped by site rather than by day: a day
+  heading prints the date, so the view would differ from its baseline on every
+  later day.
 - **Vertical tabs.** Firefox 133+ does not restyle the tab strip here, it
   *moves* it: `#tabbrowser-tabs` leaves `#TabsToolbar` for `#vertical-tabs`, so
   every `#TabsToolbar > …` rule a theme owns silently stops matching while its

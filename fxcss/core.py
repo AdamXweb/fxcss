@@ -1075,6 +1075,88 @@ for (let i = tree.view.rowCount - 1; i >= 0; i--) {
 return {id: tree.id, rows: tree.view.rowCount};
 """
 
+# The History panel groups visits by day and prints the day in each group's
+# heading -- "Today - Thursday, December 3, 2026" -- so a capture stored on one
+# day compared as changed on every day after it. Grouping by site is the same
+# panel a person gets from its own "Sort by site" menu item: the same accordion
+# heading and the same rows, under a heading that names the site ("(local
+# files)" for the sample pages) and holds no date.
+#
+# Visits with a fixed date in the past are no way out: the panel lists the last
+# 60 days only, so they would not be listed at all.
+#
+# Set on the panel's controller, which is what that menu item calls, rather
+# than through the sidebar.history.sortOption pref: nothing is left behind in
+# the profile, and a build from before the pref existed is handled the same.
+# The older Places tree has no such element. Its group reads "Today" with no
+# date, and it is left as it is.
+#
+# Reports what the panel then shows, so a build this no longer works on is
+# named in the capture log instead of quietly bringing the date back.
+GROUP_HISTORY_BY_SITE = """
+const done = arguments[arguments.length - 1];
+const win = Services.wm.getMostRecentWindow("navigator:browser");
+(async () => {
+  const sleep = ms => new Promise(resolve => win.setTimeout(resolve, ms));
+  const browser = win.document.getElementById("sidebar");
+  const doc = browser && browser.contentDocument;
+  const page = doc && doc.querySelector("sidebar-history");
+  if (!page) { return done({panel: "tree"}); }
+  const controller = page.controller;
+  const read = () => {
+    const cards = page.shadowRoot
+      ? [...page.shadowRoot.querySelectorAll("moz-card")] : [];
+    const dated = card => {
+      try { return "date" in JSON.parse(card.getAttribute("data-l10n-args")); }
+      catch (e) { return false; }
+    };
+    return {
+      panel: "cards",
+      sort: controller ? controller.sortOption : null,
+      headings: cards.map(card => card.heading || card.getAttribute("heading") || ""),
+      dated: cards.filter(dated).length,
+    };
+  };
+  if (controller && controller.sortOption !== "site" &&
+      typeof controller.onChangeSortOption === "function") {
+    // Both forms the method has had: the value as an argument, and before
+    // that read from the menu item the event came from.
+    controller.onChangeSortOption({target: {value: "site"}}, "site");
+  }
+  // The switch queries history again and the heading arrives through
+  // localisation, so the day groups stay up for a few frames after the call
+  // returns and the new heading is briefly empty.
+  let state = read();
+  for (let i = 0; i < 50; i++) {
+    await page.updateComplete;
+    state = read();
+    if (state.sort === "site" && !state.dated &&
+        state.headings.length && state.headings.every(Boolean)) { break; }
+    await sleep(100);
+  }
+  done(state);
+})().catch(e => done({panel: "cards", error: String(e)}));
+"""
+
+
+def _open_sidebar_panel(m, panel):
+    """Show a sidebar panel the way it is captured; False where there is none."""
+    if m.async_script(SHOW_SIDEBAR_PANEL, [panel]) is not True:
+        return False
+    time.sleep(1.0)
+    m.script(EXPAND_SIDEBAR_TREE)
+    if panel == "viewHistorySidebar":
+        state = m.async_script(GROUP_HISTORY_BY_SITE) or {}
+        if state.get("error") or state.get("dated") or (
+                state.get("panel") == "cards" and state.get("sort") != "site"):
+            print("  warning: the History sidebar could not be grouped by site "
+                  f"({state.get('error') or state.get('headings')}); a heading "
+                  "that shows the date compares as changed on any other day",
+                  flush=True)
+    time.sleep(0.8)
+    return True
+
+
 HIDE_SIDEBAR = """
 const win = Services.wm.getMostRecentWindow("navigator:browser");
 const ui = win.SidebarController;
@@ -2156,10 +2238,7 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
 
     for panel, name in (("viewBookmarksSidebar", "extra-10-sidebar-bookmarks"),
                         ("viewHistorySidebar", "extra-11-sidebar-history")):
-        if m.async_script(SHOW_SIDEBAR_PANEL, [panel]) is True:
-            time.sleep(1.0)
-            m.script(EXPAND_SIDEBAR_TREE)
-            time.sleep(0.8)
+        if _open_sidebar_panel(m, panel):
             _shot(m, outdir, name, before=PIN_TABSTRIP, layout=True)
         else:
             print(f"  note: {panel} unavailable here; skipping that view",
