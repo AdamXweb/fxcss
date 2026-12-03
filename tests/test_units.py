@@ -4808,6 +4808,248 @@ class PanelCaptureTests(unittest.TestCase):
         self.assertEqual(err.getvalue().strip(), "error: " + message)
 
 
+class ScreenCheckTests(unittest.TestCase):
+    """One check of the screen does not decide the panel views.
+
+    Before the panel views a run brings Firefox to the front and compares a
+    screen capture of the navigation bar with Firefox's own picture of it. A
+    window that came to the front between those two steps failed that one
+    comparison, and every panel view in both colour schemes was recorded as
+    unsupported: a reason the coverage check accepts, so the run passed
+    without them.
+    """
+
+    PANEL_VIEWS = [f"{mode}-{key}" for mode in ("light", "dark")
+                   for key in ("07-search-menu", "08-app-menu", "09-extensions-panel",
+                               "10-account-panel")]
+    OTHER_WINDOW = 200
+
+    def setUp(self):
+        from unittest.mock import Mock, patch
+        from fxcss import core
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.out = self.root / "shots"
+        self.out.mkdir()
+        # What each check of the screen finds, as a difference from Firefox's
+        # own picture or an error, then what every later check finds.
+        self.checks, self.then = [], 0
+        self.events = []
+
+        def difference(m, apart_from=None):
+            self.events.append("check")
+            found = self.checks.pop(0) if self.checks else self.then
+            if isinstance(found, Exception):
+                raise found
+            return found
+
+        def async_script(script, args=None):
+            if script == core.ACTIVATE_WINDOW:
+                self.events.append("front")
+                return True
+            return None
+
+        self.m = Mock()
+        self.m.async_script.side_effect = async_script
+        for patcher in (patch.object(core, "_screen_difference", difference),
+                        patch.object(core.time, "sleep")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def check(self):
+        import contextlib
+        import io
+        from fxcss import core
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = core._screen_capture_problem(self.m)
+        return result, out.getvalue()
+
+    def surface_views(self):
+        """The surface views against a stand-in browser with a search engine
+        button and nothing else to capture. Returns the coverage, the panel
+        views that went on to be opened, and what was printed."""
+        import contextlib
+        import io
+        from unittest.mock import Mock, patch
+        from fxcss import core
+        answers = {core.SURFACE_WINDOW: [1280, 900], core.VIEWPORT_SIZE: [1280, 800],
+                   core.SEARCH_BUTTON: [600, 40, 24, 24]}
+        self.m.script.side_effect = lambda script, args=None: answers.get(script)
+        coverage = {"info": {}, "unsupported": {}, "failed": {}}
+        out = io.StringIO()
+        with patch.object(core, "_panel_shot", return_value=None) as opened, \
+                contextlib.redirect_stdout(out):
+            core._capture_surface_views(Mock(m=self.m), self.out, ("light", "dark"), coverage)
+        return coverage, [call.args[2] for call in opened.call_args_list], out.getvalue()
+
+    def shot(self):
+        """`fxcss shot` with every other view captured, and the panel views
+        decided by the real screen check against the stand-in browser."""
+        import argparse
+        import contextlib
+        import io
+        from unittest.mock import MagicMock, patch
+        from PIL import Image
+        from fxcss import capture, cli, core
+        theme = self.root / "theme"
+        (theme / "chrome").mkdir(parents=True)
+        (theme / "chrome" / "userChrome.css").write_text("", encoding="utf-8")
+
+        def save(m, outdir, name, which):
+            Image.new("RGB", (4, 4)).save(outdir / f"{name}.png")
+
+        def views(session, outdir, modes, variants, toolbar, coverage):
+            for name in capture.expected_views():
+                if name not in self.PANEL_VIEWS:
+                    save(None, outdir, name, None)
+            problem = core._screen_capture_problem(self.m)
+            for name in self.PANEL_VIEWS:
+                core._panel_view(self.m, outdir, name, name.split("-", 2)[2], coverage, problem)
+            return {"version": "150.0"}
+
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(core, "Session", MagicMock()), \
+                patch.object(core, "_capture_views", views), \
+                patch.object(core, "_panel_shot", side_effect=save), \
+                patch.object(cli, "choose_firefox", return_value="firefox"), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.cmd_shot(argparse.Namespace(theme=theme, firefox=None, out=self.out))
+        report = json.loads((self.out / capture.REPORT).read_text(encoding="utf-8"))
+        return code, out.getvalue(), err.getvalue(), report["views"]
+
+    def test_a_screen_showing_firefox_is_checked_once(self):
+        result, out = self.check()
+        self.assertIsNone(result)
+        self.assertEqual(self.events, ["front", "check"])
+        self.assertEqual(out, "")
+
+    def test_a_window_in_front_for_one_check_is_not_the_verdict(self):
+        from fxcss import core
+        self.checks = [self.OTHER_WINDOW]
+        result, out = self.check()
+        self.assertIsNone(result)
+        # Brought to the front again before the second check, not only the first.
+        self.assertEqual(self.events, ["front", "check", "front", "check"])
+        self.assertEqual(out, "  note: the screen shows something other than Firefox there "
+                              "(mean difference 200.0); bringing Firefox to the front and "
+                              "checking again (attempt 2 of 3)\n")
+        core.time.sleep.assert_called_once()
+
+    def test_the_last_check_counts_as_much_as_the_first(self):
+        from fxcss import core
+        self.checks = [self.OTHER_WINDOW] * (core.SCREEN_CHECK_ATTEMPTS - 1)
+        result, out = self.check()
+        self.assertIsNone(result)
+        self.assertEqual(self.events, ["front", "check"] * core.SCREEN_CHECK_ATTEMPTS)
+        self.assertIn(f"(attempt {core.SCREEN_CHECK_ATTEMPTS} of {core.SCREEN_CHECK_ATTEMPTS})",
+                      out)
+
+    def test_a_screen_that_never_shows_firefox_is_given_up_on(self):
+        from fxcss import capture, core
+        self.then = self.OTHER_WINDOW
+        result, out = self.check()
+        self.assertEqual(result, capture.SCREEN_NOT_SEEN)
+        self.assertEqual(self.events, ["front", "check"] * core.SCREEN_CHECK_ATTEMPTS)
+        last = out.splitlines()[-1]
+        self.assertTrue(last.startswith("  warning: the screen still shows"), last)
+        self.assertIn(f"still shows something other than Firefox there after "
+                      f"{core.SCREEN_CHECK_ATTEMPTS} checks (mean difference 200.0)", last)
+        self.assertIn("run the capture again without using the machine", last)
+
+    def test_a_capture_that_cannot_be_made_is_not_tried_again(self):
+        import subprocess
+        from fxcss import capture
+        # No screen-recording permission, no display to capture, a Wayland
+        # session: none of these is different a second later.
+        for error in (OSError("screen grab failed"),
+                      subprocess.CalledProcessError(1, ["screencapture", "-x"]),
+                      ValueError("no image")):
+            with self.subTest(error=error):
+                self.events.clear()
+                self.checks = [error]
+                result, out = self.check()
+                self.assertEqual(result, capture.SCREEN_NOT_SEEN)
+                self.assertEqual(self.events, ["front", "check"])
+                self.assertTrue(out.startswith("  note: screen capture failed: "), out)
+                self.assertEqual(out.count("\n"), 1)
+        self.events.clear()
+        self.checks = [self.OTHER_WINDOW, OSError("screen grab failed")]
+        result, out = self.check()
+        self.assertEqual(result, capture.SCREEN_NOT_SEEN)
+        self.assertEqual(self.events, ["front", "check"] * 2)
+
+    def test_without_pillow_the_window_is_left_where_it_is(self):
+        import sys
+        from unittest.mock import patch
+        from fxcss import capture
+        with patch.dict(sys.modules, {"PIL": None}):
+            result, out = self.check()
+        self.assertEqual(result, capture.NO_PILLOW)
+        self.assertEqual(self.events, [])
+
+    def test_a_browser_error_is_not_taken_for_a_screen_problem(self):
+        from fxcss import core
+        self.checks = [core.MarionetteError("no such window")]
+        with self.assertRaises(core.MarionetteError):
+            self.check()
+
+    def test_one_failed_check_no_longer_costs_a_run_its_panel_views(self):
+        self.checks = [self.OTHER_WINDOW]
+        coverage, opened, out = self.surface_views()
+        self.assertEqual(opened, self.PANEL_VIEWS)
+        self.assertEqual((coverage["unsupported"], coverage["failed"]), ({}, {}))
+        self.assertNotIn("unsupported", out)
+        # Checked once for the run, not once for each colour scheme.
+        self.assertEqual(self.events.count("check"), 2)
+
+    def test_one_verdict_covers_the_panel_views_of_both_colour_schemes(self):
+        from fxcss import capture, core
+        self.then = self.OTHER_WINDOW
+        coverage, opened, out = self.surface_views()
+        self.assertEqual(opened, [])
+        self.assertEqual(coverage["unsupported"],
+                         dict.fromkeys(self.PANEL_VIEWS, capture.SCREEN_NOT_SEEN))
+        self.assertEqual(coverage["failed"], {})
+        self.assertEqual(self.events.count("check"), core.SCREEN_CHECK_ATTEMPTS)
+
+    def test_shot_keeps_its_panel_views_after_one_failed_check(self):
+        self.checks = [self.OTHER_WINDOW]
+        code, out, err, views = self.shot()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual({view["status"] for view in views.values()}, {"captured"})
+
+    def test_a_screen_that_still_shows_something_else_is_unsupported_not_failed(self):
+        from fxcss import capture
+        # Another window is one way to get here. A strongly coloured toolbar
+        # on a wide-gamut display is another, and so is a screen capture that
+        # returns a picture with no Firefox in it; those are the same on every
+        # run, and failing would leave them with no capture at all.
+        self.then = self.OTHER_WINDOW
+        code, out, err, views = self.shot()
+        self.assertEqual((code, err), (0, ""))
+        for name in self.PANEL_VIEWS:
+            self.assertIn(f"  unsupported {name}: {capture.SCREEN_NOT_SEEN}\n", out)
+            self.assertEqual(views[name], {"status": "unsupported",
+                                           "reason": capture.SCREEN_NOT_SEEN})
+        self.assertIn("run the capture again without using the machine", out)
+        self.assertEqual(sum(view["status"] == "captured" for view in views.values()),
+                         len(views) - len(self.PANEL_VIEWS))
+        capture.validate_coverage(self.out)
+
+    def test_a_capture_that_cannot_be_made_stays_unsupported(self):
+        from fxcss import capture
+        # What a runner without a screen to capture reports, and passes with.
+        self.checks = [OSError("screen grab failed")]
+        code, out, err, views = self.shot()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual({views[name]["reason"] for name in self.PANEL_VIEWS},
+                         {capture.SCREEN_NOT_SEEN})
+        self.assertNotIn("checking again", out)
+        capture.validate_coverage(self.out)
+
+
 class SubcommandUsageTests(unittest.TestCase):
     """Every subcommand introduces itself as `fxcss <name>`.
 

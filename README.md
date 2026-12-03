@@ -1037,11 +1037,16 @@ restyled tab strip, say — leaves it alone:
 Panels are separate OS windows that Marionette cannot see, so these four are
 taken with a screen capture of the panel's area. That briefly brings the
 capture Firefox to the front. The capture is first checked against Marionette's
-own image of the window; when it cannot see Firefox (no screen-recording
-permission on macOS, a Wayland session,
-another window on top) the panel views are reported as unsupported with that
-reason rather than captured wrong. A Firefox without the search engine button
-skips its two views the same way.
+own image of the window. A check that shows something else, such as a window
+that came to the front at that moment, is made again with Firefox brought to
+the front first, three times in all. When the screen cannot be captured at all
+(no screen-recording permission on macOS, a Wayland session), or still does not
+show Firefox after the third check, the panel views are reported as unsupported
+with that reason rather than captured wrong. The command still succeeds, so
+look for `unsupported` in its output. The line printed just before the panel
+views says what the check found, and it is a `warning:` when the cause may only
+have been a window that stayed in front. A Firefox without the search engine
+button skips its two views the same way.
 
 These views run in a browser session of their own, so the pointer and hover
 locks they use never reach the window views. Its window is up to 1280×900 and
