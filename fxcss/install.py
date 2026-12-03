@@ -498,8 +498,10 @@ def safe_theme_path(theme_root, relative):
 
 # Whitespace (a newline included) may sit between the function name and its
 # parenthesis; Firefox reads `user_pref ("x", 1);` as readily as the usual form.
+# Default-branch and AutoConfig directives do not set user preferences in
+# a profile's user.js. Only advertise the declarations Firefox reads there.
 PREF_NAME_RE = re.compile(
-    r"""\b(?:user_pref|pref|sticky_pref|lockPref)\s*\(\s*(["'])(.+?)\1""")
+    r"""(?:^|(?<=;))\s*user_pref\s*\(\s*(["'])(.+?)\1""", re.M)
 
 
 def theme_pref_names(theme_root):

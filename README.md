@@ -128,12 +128,14 @@ SHA. A browser URL for a branch or folder
 meaning that branch and that folder, and the branch is then *tracked* rather
 than pinned. `--with name,name` layers on the theme's optional stylesheets so
 you can see a variant without hunting through install flags. `--prefs user.js`
-also sets a preference file the theme ships outside `configuration/user.js`:
-plenty of themes switch their rules on from one, and look like stock Firefox
-without it. When a theme ships one and you have not chosen it, `try` says so
-once Firefox is up. `--shot dir` captures the standard screenshots instead of
-opening a window, and `--keep dir` leaves the download behind so you can start
-editing it with `watch`.
+loads the file's `user_pref(...)` declarations into the throwaway profile.
+You can name a shipped preference file by its repository-relative path, even
+when the checklist did not discover its name. Quote paths that contain spaces,
+for example `--prefs "Dark Mode/user.js"`. Some themes switch their rules on
+from these files. When a theme ships a user.js that you have left unset, `try`
+says so once Firefox is up. `--shot dir` captures the standard screenshots
+with the selected preferences and stylesheets. After a successful run,
+`--keep dir` saves the download in a new directory for editing with `watch`.
 
 #### How the theme is found
 

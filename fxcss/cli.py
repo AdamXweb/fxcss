@@ -612,21 +612,32 @@ def _choose_prefs(raw, repo_root, theme_root, announce=True):
     `announce` previews each file's pref names; `try` leaves that to the
     setup checklist it prints anyway, which has a row for each file.
     """
-    from . import checklist
+    from . import checklist, install
 
-    wanted = [w.strip().replace("\\", "/") for w in (raw or "").split(",") if w.strip()]
+    wanted = list(dict.fromkeys(Path(w.strip().replace("\\", "/")).as_posix()
+                                for w in (raw or "").split(",") if w.strip()))
     if not wanted:
         return []
-    available = {entry["path"]: entry for entry in checklist.pref_files(repo_root, theme_root)}
+    available = {entry["path"]: entry for entry in
+                 checklist.pref_files(repo_root, theme_root, include=wanted)}
     missing = [w for w in wanted if w not in available]
     if missing:
-        print(f"error: no preference file at {', '.join(missing)}; the theme ships: "
-              f"{', '.join(sorted(available)) or 'none'}", file=sys.stderr)
+        for relative in missing:
+            path = install.safe_theme_path(repo_root, relative)
+            if path is not None and path.is_file():
+                print(f"error: {install._printable(relative)} is not a supported profile "
+                      "preference file; --prefs expects a .js or .js.example file with "
+                      "user_pref(...) declarations.", file=sys.stderr)
+                return None
+        print(f"error: no preference file at {', '.join(map(install._printable, missing))}; "
+              f"the theme ships: {', '.join(map(install._printable, sorted(available))) or 'none'}",
+              file=sys.stderr)
         return None
     for path in wanted if announce else ():
         names = available[path]["names"]
         shown = ", ".join(names[:8]) + (f", … and {len(names) - 8} more" if len(names) > 8 else "")
-        print(f"  --prefs {path}: {_pl(len(names), 'pref')} will join the fxcss block: {shown}")
+        print(f"  {checklist.prefs_option(path)}: "
+              f"{_pl(len(names), 'pref')} will join the fxcss block: {shown}")
     return wanted
 
 
@@ -695,6 +706,7 @@ def _unset_prefs_hint(items):
     without it the window that opens can look like stock Firefox. The setup
     checklist says so, but it has scrolled past by the time Firefox is up.
     """
+    from .checklist import prefs_option
     from .install import _printable
     # A profile's prefs live in a file called user.js; anything else counts
     # only when the theme calls it required. That keeps an autoconfig loader's
@@ -708,11 +720,12 @@ def _unset_prefs_hint(items):
     # The file a README most often means, when the theme ships several.
     named = next((item for item in unset if item["pref_file"] == "user.js"), unset[0])
     path = _printable(named["pref_file"])
+    option = prefs_option(named["pref_file"])
     if len(unset) == 1:
         return (f"Not set: {path} ({_pl(len(named['names']), 'pref')}). If the theme "
-                f"looks unfinished, add --prefs {path}")
+                f"looks unfinished, add {option}")
     return (f"Not set: the {len(unset)} preference files the theme ships. If it looks "
-            f"unfinished, add the ones it needs, such as --prefs {path}")
+            f"unfinished, add the ones it needs, such as {option}")
 
 
 def _report_checklist(repo_root, theme_root, plan, pref_files):
@@ -748,17 +761,59 @@ def _flag_lines(flags):
     return out
 
 
-def cmd_try(args):
+def _keep_download(workdir, keep):
+    """Publish a complete download into a new directory after a successful try."""
     import shutil
     import tempfile
-    from . import fetch
+
+    if keep is None:
+        return 0
+    source = workdir / "src"
+    if not source.is_dir():
+        print("  nothing was downloaded, so nothing was kept", file=sys.stderr)
+        return 0
+    try:
+        keep.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".fxcss-keep-", dir=keep.parent) as td:
+            staged = Path(td) / "download"
+            shutil.copytree(source, staged)
+            if os.name == "nt":
+                # Windows rename already refuses every existing destination.
+                staged.rename(keep)
+            else:
+                # POSIX rename can replace an empty directory. Reserve the
+                # name exclusively first, even if another try finished first.
+                keep.mkdir()
+                try:
+                    staged.rename(keep)
+                except BaseException:
+                    # Remove only our empty reservation. Preserve anything
+                    # someone added to it while we were publishing.
+                    try:
+                        keep.rmdir()
+                    except OSError:
+                        pass
+                    raise
+    except OSError as exc:
+        print(f"error: could not keep the download at {keep}: {exc}", file=sys.stderr)
+        return 2
+    print(f"  kept the download at {keep}")
+    return 0
+
+
+def cmd_try(args):
+    import tempfile
+    from . import fetch, install
 
     _install_signal_handlers()
     interactive = (sys.stdin.isatty() and sys.stdout.isatty()
                    and not os.environ.get("CI"))
-    workdir = Path(tempfile.mkdtemp(prefix="fxcss-try-"))
-    keep = args.keep.resolve() if args.keep else None
-    try:
+    keep = args.keep.absolute() if args.keep else None
+    if keep is not None and os.path.lexists(keep) and not Path(args.repo).expanduser().is_dir():
+        print(f"error: --keep needs a new directory; {keep} already exists.", file=sys.stderr)
+        return 2
+    with tempfile.TemporaryDirectory(prefix="fxcss-try-") as td:
+        workdir = Path(td)
         got = _acquire(args, interactive, workdir, verb="trying")
         if got is None:
             return 2
@@ -820,17 +875,16 @@ def cmd_try(args):
                   f"{style.muted('opens it in a throwaway profile;')} "
                   f"{style.cmd(f'fxcss install {target}')} {style.muted('keeps it')}")
             print()
-            return 0
+            return _keep_download(workdir, keep)
 
         firefox = choose_firefox(args.firefox)
-        from . import install
         session = core.Session(theme_root, firefox, dark=args.dark,
                                native_menus=args.native_menus,
                                devtools=not args.no_devtools,
+                               theme_sheets=chosen,
                                theme_prefs=install.chosen_prefs_text(
                                    plan["repo_root"], pref_files))
         if chosen:
-            fetch.apply_variants(session.profile, chosen)
             print(f"  layering on: {', '.join(c.stem for c in chosen)}")
 
         with session:
@@ -846,25 +900,14 @@ def cmd_try(args):
             if args.shot:
                 core.capture_views(session, args.shot.resolve())
                 print(f"\n  wrote screenshots to {args.shot}")
-                return 0
-            print("  Ctrl-C here when you are done.\n")
-            try:
-                while True:
-                    time.sleep(0.5)
-            except KeyboardInterrupt:
-                print("\n  closing.")
-        return 0
-    finally:
-        if keep and not (workdir / "src").exists():
-            print("  nothing was downloaded, so nothing was kept", file=sys.stderr)
-            keep = None
-        if keep:
-            keep.parent.mkdir(parents=True, exist_ok=True)
-            if keep.exists():
-                shutil.rmtree(keep, ignore_errors=True)
-            shutil.copytree(workdir / "src", keep)
-            print(f"  kept the download at {keep}")
-        shutil.rmtree(workdir, ignore_errors=True)
+            else:
+                print("  Ctrl-C here when you are done.\n")
+                try:
+                    while True:
+                        time.sleep(0.5)
+                except KeyboardInterrupt:
+                    print("\n  closing.")
+        return _keep_download(workdir, keep)
 
 def _short_path(path):
     """Home-relative, because the interesting part is the tail."""
@@ -2088,7 +2131,8 @@ def _upgrade(args):
         else:
             pref_files = [str(p) for p in (manifest.get("pref_files") or []) if isinstance(p, str)]
             from . import checklist
-            shipped = {entry["path"] for entry in checklist.pref_files(plan["repo_root"], theme_root)}
+            shipped = {entry["path"] for entry in
+                       checklist.pref_files(plan["repo_root"], theme_root, include=pref_files)}
             gone = [p for p in pref_files if p not in shipped]
             if gone:
                 print(f"\n  error: the new version has no preference file at "
@@ -3246,7 +3290,7 @@ def build_parser():
     tr.add_argument("--shot", type=Path, default=None,
                     help="capture screenshots instead of opening interactively")
     tr.add_argument("--keep", type=Path, default=None,
-                    help="keep the downloaded theme at this path")
+                    help="keep the downloaded theme in a new directory at this path")
     tr.add_argument("--info", action="store_true",
                     help="report what was found and stop, without launching")
     tr.add_argument("--toolbar", default=None, metavar="SPEC",

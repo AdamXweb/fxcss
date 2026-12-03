@@ -25,9 +25,10 @@ would set things nobody asked for, and a copy operation that calls itself
 """
 
 import re
+import shlex
 from pathlib import Path
 
-from .install import PREF_NAME_RE, _printable, _strip_js_comments
+from .install import PREF_NAME_RE, _printable, _strip_js_comments, safe_theme_path
 from .style import plural as _pl
 
 MAX_README_BYTES = 512 * 1024
@@ -119,6 +120,19 @@ def pref_names_in(path):
     return names
 
 
+def prefs_option(relative):
+    """A copyable --prefs argument for a path shown in the terminal."""
+    path = _printable(relative)
+    # Ordinary spaced paths can use double quotes in POSIX shells,
+    # PowerShell and cmd.exe alike.
+    if " " in path and re.fullmatch(r"[\w .()/\-]+", path):
+        argument = f'"{path}"'
+    else:
+        argument = shlex.quote(path)
+    separator = "=" if path.startswith("-") else " "
+    return f"--prefs{separator}{argument}"
+
+
 def _walk(root, limit=20000):
     root = Path(root)
     count = 0
@@ -133,7 +147,7 @@ def _walk(root, limit=20000):
             yield path, "/".join(parts)
 
 
-def pref_files(repo_root, theme_root=None):
+def pref_files(repo_root, theme_root=None, include=(), source_root=None):
     """Shipped preference files, each with its names and a state guess.
 
     ``configuration/user.js`` under the theme root is what fxcss applies and
@@ -143,18 +157,26 @@ def pref_files(repo_root, theme_root=None):
     """
     repo_root = Path(repo_root)
     theme_root = Path(theme_root) if theme_root else repo_root
-    applied = (theme_root / "configuration" / "user.js")
+    auto_pref = Path("configuration") / "user.js"
+    applied = None
+    if (theme_root / auto_pref).is_file():
+        applied = ((source_root or theme_root) / auto_pref).resolve()
     found = []
-    for path, relative in _walk(repo_root):
-        lowered = relative.lower()
-        if not (PREF_FILE_RE.search(relative) or PREF_DIRS_RE.search(relative)):
-            continue
-        if path.suffix.lower() not in (".js", ".example") and not lowered.endswith(".js.example"):
+    candidates = {relative: path for path, relative in _walk(repo_root)
+                  if PREF_FILE_RE.search(relative) or PREF_DIRS_RE.search(relative)}
+    # A filename convention helps discovery. A person who names the file
+    # explicitly can select any shipped profile preference file.
+    for relative in include:
+        path = safe_theme_path(repo_root, relative)
+        if path is not None and path.is_file() and not path.is_symlink():
+            candidates[relative] = path
+    for relative, path in sorted(candidates.items()):
+        if path.suffix.lower() != ".js" and not relative.lower().endswith(".js.example"):
             continue
         names = pref_names_in(path)
         if not names:
             continue
-        if applied.is_file() and path.resolve() == applied.resolve():
+        if path.resolve() == applied:
             state = "applied"
         elif REQUIRED_WORD_RE.search(relative):
             state = "required"
@@ -196,7 +218,11 @@ def build(repo_root, theme_root=None, plan=None, applied_pref_files=(),
 
     readme = readme_text(repo_root)
     sentences = _sentences(readme) if readme else []
-    for entry in pref_files(repo_root, theme_root):
+    # Materialized layouts copy configuration/ from the selected edition.
+    # Compare repository paths so that the source and its copy count once.
+    edition = (plan or {}).get("selected")
+    source_root = repo_root / (edition.get("subpath") or "") if edition else theme_root
+    for entry in pref_files(repo_root, theme_root, include=applied, source_root=source_root):
         state = entry["state"]
         if entry["path"] in applied or state == "applied":
             state = "applied"
@@ -222,7 +248,7 @@ def build(repo_root, theme_root=None, plan=None, applied_pref_files=(),
             "note": (("set in the throwaway profile" if throwaway else
                       "fxcss writes these into its own block of user.js")
                      if state == "applied" else
-                     f"not applied; `--prefs {_printable(entry['path'])}` "
+                     f"not applied; `{prefs_option(entry['path'])}` "
                      + ("sets them in the throwaway profile" if throwaway else
                         "adds them to the managed block")),
             "pref_file": entry["path"],

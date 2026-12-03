@@ -623,24 +623,37 @@ class Session:
 
     def __init__(self, repo: Path, firefox: str, dark=False, native_menus=None,
                  empty_user_chrome=False, keep_profile=False, devtools=False,
-                 extra_prefs=None, theme_prefs=None):
+                 extra_prefs=None, theme_prefs=None, theme_sheets=()):
         self.repo, self.firefox = Path(repo), firefox
         # Kept so the short dedicated sessions a capture run starts for its
         # contaminating views are set up like this one.
         self.theme_prefs = theme_prefs
+        self.theme_sheets = tuple(theme_sheets)
         self.workdir = Path(tempfile.mkdtemp(prefix="fxcss-"))
         self.profile = self.workdir / "profile"
         self.keep_profile = keep_profile
         self.urls = build_pages()
         self.port = free_port()
-        build_profile(self.repo, self.profile, dark=dark, native_menus=native_menus,
-                      empty_user_chrome=empty_user_chrome, port=self.port,
-                      devtools=devtools, extra_prefs=extra_prefs,
-                      theme_prefs=theme_prefs)
+        try:
+            build_profile(self.repo, self.profile, dark=dark, native_menus=native_menus,
+                          empty_user_chrome=empty_user_chrome, port=self.port,
+                          devtools=devtools, extra_prefs=extra_prefs,
+                          theme_prefs=theme_prefs)
+            if self.theme_sheets:
+                from .fetch import apply_variants
+                apply_variants(self.profile, self.theme_sheets)
+        except BaseException:
+            shutil.rmtree(self.workdir, ignore_errors=True)
+            raise
         self.proc = None
         self.m = None
         self._generation = 0
         self._window_ready = False
+
+    def capture_session(self, extra_prefs=None):
+        """A fresh profile with the same theme selection for an isolated view."""
+        return Session(self.repo, self.firefox, theme_prefs=self.theme_prefs,
+                       theme_sheets=self.theme_sheets, extra_prefs=extra_prefs)
 
     def __enter__(self):
         attempts = startup_attempts()
@@ -2225,9 +2238,7 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
     # right-to-left, applied at startup in a short dedicated session. Labels
     # come out in Firefox's fake-bidi lettering by design; the point of the
     # view is the mirrored layout, not the strings.
-    theme_prefs = getattr(session, "theme_prefs", None)
-    with Session(session.repo, session.firefox, theme_prefs=theme_prefs,
-                 extra_prefs='user_pref("intl.l10n.pseudo", "bidi");\n') as rtl:
+    with session.capture_session(extra_prefs='user_pref("intl.l10n.pseudo", "bidi");\n') as rtl:
         rtl.setup_window()
         if rtl.m.script(GET_DIRECTION) == "rtl":
             _shot(rtl.m, outdir, "extra-12-rtl", before=SYNC_TAB_LABEL_OVERFLOW, layout=True)
@@ -2249,7 +2260,7 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
     # CustomizableUI.reset() does not restore a nav bar that has overflowed --
     # measured at 1.0% of pixels on Firefox 153 and 2.8% on ESR 140, with the
     # placements reading as default the whole time.
-    with Session(session.repo, session.firefox, theme_prefs=theme_prefs) as vt:
+    with session.capture_session() as vt:
         vt.setup_window()
         vt.m.script(ENABLE_VERTICAL_TABS)
         time.sleep(2.5)
@@ -2272,7 +2283,7 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
                 print("  note: vertical tabs unavailable on this Firefox "
                       "(needs 133+); skipping that view", flush=True)
 
-    with Session(session.repo, session.firefox, theme_prefs=theme_prefs) as tb:
+    with session.capture_session() as tb:
         tb.setup_window()
         result = tb.m.script(APPLY_TOOLBAR, [toolbar or default_toolbar_ops()])
         if result and result.get("applied"):
@@ -2288,7 +2299,7 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
             print("  note: could not rearrange the toolbar; skipping that view",
                   flush=True)
 
-    with Session(session.repo, session.firefox, theme_prefs=theme_prefs) as sf:
+    with session.capture_session() as sf:
         sf.setup_window()
         _capture_surface_views(sf, outdir, modes, coverage)
 
@@ -2305,7 +2316,7 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
     # underneath. These captures are the ones a theme's README shows off, so
     # they get a clean window.
     if variants:
-        with Session(session.repo, session.firefox, theme_prefs=theme_prefs) as vr:
+        with session.capture_session() as vr:
             vr.setup_window()
             for slug, sheets in sorted(variants.items()):
                 # A value may be one sheet or several: a combo loads them

@@ -230,6 +230,11 @@ class OrchestrationTests(unittest.TestCase):
         elif command == "shot":
             out = Path(options["--out"])
             self.write_shots(out, out.name)
+        elif command == "try":
+            self.assertEqual(args[1:-2], ("--no-devtools", "--prefs", "theme-settings.js",
+                                         "--with", "state-views"))
+            self.assertEqual(args[-2], "--shot")
+            self.write_shots(Path(args[-1]), "state")
         elif command == "compare":
             code = compare.run(Path(options["--base"]), Path(options["--head"]),
                                Path(options["--out"]), options["--platform"])
@@ -309,7 +314,10 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("not capturing the state they claim", output)
         state = self.root / "runner/state-theme/chrome"
-        self.assertIn(smoke.STATE_CHROME_CSS, (state / "userChrome.css").read_text(encoding="utf-8"))
+        self.assertEqual((state / "userChrome.css").read_text(encoding="utf-8"), starter)
+        option = (state.parent / "custom/state-views.css").read_text(encoding="utf-8")
+        self.assertIn(smoke.STATE_CHROME_CSS, option)
+        self.assertIn('-moz-pref("fxcss.test.stateViews")', option)
         self.assertEqual((state / "userContent.css").read_text(encoding="utf-8"),
                          smoke.STATE_CONTENT_CSS)
         self.assertNotIn("#PanelUI-fxa", starter)
