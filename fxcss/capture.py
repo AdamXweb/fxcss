@@ -30,6 +30,10 @@ View = namedtuple("View", "key title category schemes since unsupported")
 SCREEN_CAPTURE_REASONS = ("screen capture needs Pillow",
                           "screen capture cannot see the Firefox window")
 NO_SEARCH_BUTTON = "no search engine button on this Firefox"
+# Why a panel view failed: its panel is photographed from the screen, and was
+# closed or behind another window every time. Never an accepted reason to skip.
+PANEL_LOST = ("the panel was closed or covered each time it was opened; Firefox "
+              "probably lost focus, so run the capture again without using the machine")
 
 VIEWS = (
     View("01-window", "Browser window", "Window", True, None, ()),
@@ -189,6 +193,15 @@ def select_views(names, patterns):
         raise ValueError("no view matches " + ", ".join(unmatched)
                          + "; views: " + (", ".join(names) or "none"))
     return [n for n in names if any(fnmatch.fnmatchcase(n, p) for p in patterns)]
+
+
+def failure_summary(failed):
+    """One line naming the views that failed, grouped by why."""
+    by_reason = {}
+    for name, reason in failed.items():
+        by_reason.setdefault(reason, []).append(name)
+    return "; ".join(f"could not capture {', '.join(sorted(names))}: {reason}"
+                     for reason, names in by_reason.items())
 
 
 def write_coverage(directory, info, expected, unsupported=None, failed=None,
