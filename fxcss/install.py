@@ -464,6 +464,24 @@ def user_js_body(theme_root, pref_files=None, repo_root=None):
     return sanitize_block_body(body)
 
 
+def chosen_prefs_text(repo_root, pref_files):
+    """The shipped preference files a person chose, as one user.js fragment.
+
+    For a throwaway profile (`fxcss try --prefs`), where nothing has to be
+    read back or removed later: each file as shipped, under a comment naming
+    it. A path that strays outside the repository, or is not a file, is left
+    out, as `user_js_body` leaves it out of an installation.
+    """
+    parts = []
+    for relative in pref_files or []:
+        path = safe_theme_path(repo_root, relative)
+        if path is None or not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace").rstrip("\n")
+        parts.append(f"/* fxcss: from the theme's {_printable(str(relative))} */\n{text}\n")
+    return "\n".join(parts)
+
+
 def safe_theme_path(theme_root, relative):
     """`theme_root/relative`, or None when `relative` strays outside it."""
     text = str(relative or "")
@@ -480,8 +498,10 @@ def safe_theme_path(theme_root, relative):
 
 # Whitespace (a newline included) may sit between the function name and its
 # parenthesis; Firefox reads `user_pref ("x", 1);` as readily as the usual form.
+# Default-branch and AutoConfig directives do not set user preferences in
+# a profile's user.js. Only advertise the declarations Firefox reads there.
 PREF_NAME_RE = re.compile(
-    r"""\b(?:user_pref|pref|sticky_pref|lockPref)\s*\(\s*(["'])(.+?)\1""")
+    r"""(?:^|(?<=;))\s*user_pref\s*\(\s*(["'])(.+?)\1""", re.M)
 
 
 def theme_pref_names(theme_root):

@@ -556,9 +556,9 @@ class PrefNamesTests(unittest.TestCase):
               'user_pref ("network.proxy.autoconfig_url", "https://example.invalid/p.pac");\n'
               'user_pref\n("network.proxy.type", 2);\n'
               'user_pref/* c */("browser.startup.homepage", "about:blank");\n'
-              'pref\t( \'sticky.one\' , true);\n')
+              'pref\t( \'default.only\' , true);\n')
     NAMES = ["a.one", "network.proxy.autoconfig_url", "network.proxy.type",
-             "browser.startup.homepage", "sticky.one"]
+             "browser.startup.homepage"]
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

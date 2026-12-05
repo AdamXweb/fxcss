@@ -35,6 +35,7 @@ REAL_CHANGE_CSS = "\n#nav-bar { background-color: #ff2d55 !important; }\n"
 # Each rule targets a distinct browser state. Falling back to an ordinary
 # window must not pass the state-specific capture checks.
 STATE_CHROME_CSS = """
+:root:dir(rtl) #nav-bar { background: #32ac71 !important; }
 /* The revamped sidebar hides #sidebar-header; its container stays visible. */
 #sidebar-box { border: 6px solid #ff2d55 !important; }
 #tabbrowser-tabs[orient="vertical"] { background-color: #34c759 !important; }
@@ -56,7 +57,7 @@ STATE_CONTENT_CSS = """@-moz-document url-prefix("about:preferences") {
 }
 """
 STATE_VIEWS = frozenset(
-    {"extra-10-sidebar-bookmarks", "extra-11-sidebar-history", "extra-14-vertical-tabs",
+    {"extra-10-sidebar-bookmarks", "extra-11-sidebar-history", "extra-12-rtl", "extra-14-vertical-tabs",
      "extra-15-toolbar", "extra-04-audio", "extra-05-muted"}
     | {f"{mode}-{view}" for mode in ("light", "dark")
        for view in ("05-toolbar-hover", "06-search-engine", "07-search-menu",
@@ -231,10 +232,16 @@ def states_report(summary, coverage):
 
 def states(root, platform):
     theme = copy_theme(scratch(root) / "state-theme")
-    with (theme / "chrome/userChrome.css").open("a", encoding="utf-8") as sheet:
-        sheet.write(STATE_CHROME_CSS)
+    # These changes must reach both the main window and fresh capture profiles.
+    # Losing either selection makes the corresponding state images match the base.
+    (theme / "theme-settings.js").write_text(
+        'user_pref("fxcss.test.stateViews", true);\n', encoding="utf-8")
+    (theme / "custom/state-views.css").write_text(
+        '@media -moz-pref("fxcss.test.stateViews") {\n' + STATE_CHROME_CSS + '}\n',
+        encoding="utf-8")
     (theme / "chrome/userContent.css").write_text(STATE_CONTENT_CSS, encoding="utf-8")
-    fxcss("shot", "--theme", theme, "--out", root / "shots/state")
+    fxcss("try", theme, "--no-devtools", "--prefs", "theme-settings.js",
+          "--with", "state-views", "--shot", root / "shots/state")
     passed, lines = states_report(
         compare(root, "shots/a", "shots/state", "out/state", platform),
         load(root / "shots/state" / capture.REPORT))

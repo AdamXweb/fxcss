@@ -298,6 +298,14 @@ user_pref("accessibility.typeaheadfind.flashBar", 0);
 // its contents depend on what happened to be selected.
 user_pref("accessibility.typeaheadfind.prefillwithselection", false);
 user_pref("browser.findbar.prefillWithSelection", false);
+// An overlay scrollbar shows when its content changes and then fades out --
+// after 2.5 s on Windows, which is longer than a capture waits for a view to
+// stop changing. Two frames half a second apart could both hold the scrollbar
+// and pass as settled, so one run saved the History sidebar with a scrollbar
+// and the next saved it without. Ending the fade at once leaves the resting
+// state, which is what a person sees when they are not scrolling.
+user_pref("ui.scrollbarFadeBeginDelay", 0);
+user_pref("ui.scrollbarFadeDuration", 0);
 user_pref("browser.search.region", "US");
 user_pref("signon.rememberSignons", false);
 user_pref("browser.toolbars.bookmarks.visibility", "always");
@@ -332,16 +340,60 @@ HARNESS_CSS = """/* Injected by fxcss -- harness only.
 #ipprotection-button { display: none !important; }
 """
 
-# Firefox paints a red diagonal hatch across the address bar background while a
-# session is under remote control -- its equivalent of Chrome's "controlled by
-# automated software" banner. Left alone it appears in every capture and makes
-# a perfectly good theme look broken.
+# Firefox marks a window under remote control by setting `remotecontrol` on its
+# root element, and its own urlbar.css keys three things on that attribute:
+# the robot icon, a red diagonal hatch across the address bar background (its
+# equivalent of Chrome's "controlled by automated software" banner), and a rule
+# that switches the address bar's opening animation off. Left alone the hatch
+# is in every preview and capture of a theme that does not paint the address
+# bar itself, and makes a perfectly good theme look broken.
 #
-# Loaded as an *agent* sheet with no !important, unlike HARNESS_CSS above, so a
-# theme's own rules still win: agent sheets lose to user sheets for normal
-# declarations. The robot icon must win over a theme, this must lose to one.
-AUTOMATION_DEFAULTS_CSS = """
-.urlbar-background { background-image: none; }
+# No stylesheet can undo that without also outranking the theme under test.
+# The hatch is an author rule in the browser's own sheet, so an agent sheet
+# loses to it -- an earlier version loaded `.urlbar-background {
+# background-image: none }` that way and Firefox's rule won -- while anything
+# strong enough to win would beat a theme's own background as well. Taking the
+# attribute off leaves exactly the cascade a person sees in their own Firefox.
+#
+# Firefox sets the attribute as each browser window loads, and again whenever
+# a remote-control server starts or a DevTools socket opens (opening the
+# Browser Toolbox does that), so every browser window gets a MutationObserver
+# that takes it straight back off, before the window paints. The watcher is
+# kept on the shared system global, like the sheet injector below, so it is
+# set up once and reaches windows opened later.
+CLEAR_AUTOMATION_CUE = """
+const CU = typeof Cu !== "undefined" ? Cu : Components.utils;
+const sysGlobal = CU.getGlobalForObject(Services);
+let cue = sysGlobal._fxcssAutomationCue;
+if (!cue || CU.isDeadWrapper(cue)) {
+  cue = sysGlobal._fxcssAutomationCue = {
+    watch(win) {
+      try {
+        const root = win.document.documentElement;
+        if (root.getAttribute("windowtype") !== "navigator:browser") { return false; }
+        root.removeAttribute("remotecontrol");
+        if (!win._fxcssAutomationCue) {
+          win._fxcssAutomationCue = new win.MutationObserver(
+            () => root.removeAttribute("remotecontrol"));
+          win._fxcssAutomationCue.observe(
+            root, {attributes: true, attributeFilter: ["remotecontrol"]});
+        }
+        return true;
+      } catch (e) { return false; }
+    },
+    observe(subject) { cue.watch(subject); },
+  };
+  // "before-show" comes just ahead of the point where Firefox sets the
+  // attribute on a new window; the later topic covers a window that somehow
+  // skipped it.
+  Services.obs.addObserver(cue, "browser-window-before-show");
+  Services.obs.addObserver(cue, "browser-delayed-startup-finished");
+}
+let watched = 0;
+for (const win of Services.wm.getEnumerator("navigator:browser")) {
+  if (cue.watch(win)) { watched++; }
+}
+return watched;
 """
 
 XULSTORE = {
@@ -423,12 +475,15 @@ def _ensure_custom_chrome(theme_chrome: Path, dest_chrome: Path):
 
 def build_profile(repo: Path, profile: Path, dark=False, native_menus=None,
                   empty_user_chrome=False, port=MARIONETTE_DEFAULT_PORT,
-                  devtools=False, extra_prefs=None):
+                  devtools=False, extra_prefs=None, theme_prefs=None):
     """Install the theme into a fresh profile the way install.sh does.
 
     empty_user_chrome leaves userChrome.css blank so the caller owns the
     stylesheet entirely -- used by watch mode, where replacing one sheet gives
     exact fidelity even when a rule is deleted.
+
+    theme_prefs is user.js text from preference files the theme ships outside
+    configuration/user.js and the person chose (`fxcss try --prefs`).
     """
     profile.mkdir(parents=True, exist_ok=True)
     if not (repo / "chrome").is_dir():
@@ -448,6 +503,11 @@ def build_profile(repo: Path, profile: Path, dark=False, native_menus=None,
     repo_userjs = repo / "configuration" / "user.js"
     if repo_userjs.exists():
         prefs += repo_userjs.read_text(encoding="utf-8") + "\n"
+    if theme_prefs:
+        # Ahead of the harness's own prefs, like configuration/user.js: where
+        # the two disagree the later line wins, so a theme cannot move the
+        # Marionette port or undo what keeps captures repeatable.
+        prefs += theme_prefs.rstrip("\n") + "\n"
     prefs += EXTRA_PREFS % {"port": port}
     if devtools:
         prefs += DEVTOOLS_PREFS
@@ -563,20 +623,37 @@ class Session:
 
     def __init__(self, repo: Path, firefox: str, dark=False, native_menus=None,
                  empty_user_chrome=False, keep_profile=False, devtools=False,
-                 extra_prefs=None):
+                 extra_prefs=None, theme_prefs=None, theme_sheets=()):
         self.repo, self.firefox = Path(repo), firefox
+        # Kept so the short dedicated sessions a capture run starts for its
+        # contaminating views are set up like this one.
+        self.theme_prefs = theme_prefs
+        self.theme_sheets = tuple(theme_sheets)
         self.workdir = Path(tempfile.mkdtemp(prefix="fxcss-"))
         self.profile = self.workdir / "profile"
         self.keep_profile = keep_profile
         self.urls = build_pages()
         self.port = free_port()
-        build_profile(self.repo, self.profile, dark=dark, native_menus=native_menus,
-                      empty_user_chrome=empty_user_chrome, port=self.port,
-                      devtools=devtools, extra_prefs=extra_prefs)
+        try:
+            build_profile(self.repo, self.profile, dark=dark, native_menus=native_menus,
+                          empty_user_chrome=empty_user_chrome, port=self.port,
+                          devtools=devtools, extra_prefs=extra_prefs,
+                          theme_prefs=theme_prefs)
+            if self.theme_sheets:
+                from .fetch import apply_variants
+                apply_variants(self.profile, self.theme_sheets)
+        except BaseException:
+            shutil.rmtree(self.workdir, ignore_errors=True)
+            raise
         self.proc = None
         self.m = None
         self._generation = 0
         self._window_ready = False
+
+    def capture_session(self, extra_prefs=None):
+        """A fresh profile with the same theme selection for an isolated view."""
+        return Session(self.repo, self.firefox, theme_prefs=self.theme_prefs,
+                       theme_sheets=self.theme_sheets, extra_prefs=extra_prefs)
 
     def __enter__(self):
         attempts = startup_attempts()
@@ -781,11 +858,11 @@ class Session:
     def apply_harness_css(self):
         """Hide artifacts of the automation harness in every window.
 
-        Two sheets with deliberately different precedence: the agent sheet
-        neutralises Firefox's automation markings but yields to any theme rule,
-        while the user sheet hides harness-only widgets and must win.
+        Firefox's remote-control marking comes off each browser window, which
+        leaves the theme's cascade as it is outside automation; the user sheet
+        hides harness-only widgets and must win over a theme.
         """
-        self.m.script(LOAD_AGENT_SHEET, [AUTOMATION_DEFAULTS_CSS])
+        self.m.script(CLEAR_AUTOMATION_CUE)
         return self.m.script(LOAD_HARNESS_SHEET, [HARNESS_CSS])
 
     def apply_css(self, css_text):
@@ -998,18 +1075,6 @@ SWAP_SHEET = _INJECTOR_JS + """
 const uri = "data:text/css;charset=utf-8," + encodeURIComponent(arguments[0]);
 fxcssSwapSheet("adhoc", uri);
 return uri.length;
-"""
-
-LOAD_AGENT_SHEET = """
-const win = Services.wm.getMostRecentWindow("navigator:browser");
-const u = win.windowUtils;
-const uri = "data:text/css;charset=utf-8," + encodeURIComponent(arguments[0]);
-if (win._fxcssAgentSheet) {
-  try { u.removeSheetUsingURIString(win._fxcssAgentSheet, u.AGENT_SHEET); } catch (e) {}
-}
-u.loadSheetUsingURIString(uri, u.AGENT_SHEET);
-win._fxcssAgentSheet = uri;
-return true;
 """
 
 LOAD_HARNESS_SHEET = """
@@ -2173,8 +2238,7 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
     # right-to-left, applied at startup in a short dedicated session. Labels
     # come out in Firefox's fake-bidi lettering by design; the point of the
     # view is the mirrored layout, not the strings.
-    with Session(session.repo, session.firefox,
-                 extra_prefs='user_pref("intl.l10n.pseudo", "bidi");\n') as rtl:
+    with session.capture_session(extra_prefs='user_pref("intl.l10n.pseudo", "bidi");\n') as rtl:
         rtl.setup_window()
         if rtl.m.script(GET_DIRECTION) == "rtl":
             _shot(rtl.m, outdir, "extra-12-rtl", before=SYNC_TAB_LABEL_OVERFLOW, layout=True)
@@ -2196,7 +2260,7 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
     # CustomizableUI.reset() does not restore a nav bar that has overflowed --
     # measured at 1.0% of pixels on Firefox 153 and 2.8% on ESR 140, with the
     # placements reading as default the whole time.
-    with Session(session.repo, session.firefox) as vt:
+    with session.capture_session() as vt:
         vt.setup_window()
         vt.m.script(ENABLE_VERTICAL_TABS)
         time.sleep(2.5)
@@ -2219,7 +2283,7 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
                 print("  note: vertical tabs unavailable on this Firefox "
                       "(needs 133+); skipping that view", flush=True)
 
-    with Session(session.repo, session.firefox) as tb:
+    with session.capture_session() as tb:
         tb.setup_window()
         result = tb.m.script(APPLY_TOOLBAR, [toolbar or default_toolbar_ops()])
         if result and result.get("applied"):
@@ -2235,7 +2299,7 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
             print("  note: could not rearrange the toolbar; skipping that view",
                   flush=True)
 
-    with Session(session.repo, session.firefox) as sf:
+    with session.capture_session() as sf:
         sf.setup_window()
         _capture_surface_views(sf, outdir, modes, coverage)
 
@@ -2252,7 +2316,7 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
     # underneath. These captures are the ones a theme's README shows off, so
     # they get a clean window.
     if variants:
-        with Session(session.repo, session.firefox) as vr:
+        with session.capture_session() as vr:
             vr.setup_window()
             for slug, sheets in sorted(variants.items()):
                 # A value may be one sheet or several: a combo loads them
