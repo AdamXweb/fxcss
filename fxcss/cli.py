@@ -809,9 +809,13 @@ def cmd_try(args):
     interactive = (sys.stdin.isatty() and sys.stdout.isatty()
                    and not os.environ.get("CI"))
     keep = args.keep.absolute() if args.keep else None
-    if keep is not None and os.path.lexists(keep) and not Path(args.repo).expanduser().is_dir():
-        print(f"error: --keep needs a new directory; {keep} already exists.", file=sys.stderr)
-        return 2
+    if keep is not None and not Path(args.repo).expanduser().is_dir():
+        if os.path.lexists(keep):
+            print(f"error: --keep needs a new directory; {keep} already exists.", file=sys.stderr)
+            return 2
+        if args.shot and not args.info and args.shot.resolve().is_relative_to(keep.resolve()):
+            print("error: --shot must be outside the new --keep directory.", file=sys.stderr)
+            return 2
     with tempfile.TemporaryDirectory(prefix="fxcss-try-") as td:
         workdir = Path(td)
         got = _acquire(args, interactive, workdir, verb="trying")

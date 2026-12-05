@@ -473,6 +473,40 @@ class TryPrefsTests(unittest.TestCase):
             self.assertIn(f'user_pref("root.pref.{number}", true);', prefs)
         self.assertNotIn("Not set:", out)
 
+    def test_utf8_boms_are_removed_from_both_theme_preference_files(self):
+        from fxcss import core
+
+        automatic = 'user_pref("automatic.bom", true);'
+        explicit = 'user_pref("explicit.bom", true);'
+        for relative, declaration in (("configuration/user.js", automatic), ("user.js", explicit)):
+            (self.theme / relative).write_text(declaration + "\n", encoding="utf-8-sig")
+        code, out, err, session = self.run_try("--prefs", "user.js", launch=True)
+        self.assertEqual(code, 0, err)
+        self.assertIn("automatic.bom", out)
+        self.assertIn("explicit.bom", out)
+        prefs = session.call_args.kwargs["theme_prefs"]
+        profile = Path(self.temp.name) / "profile"
+        core.build_profile(self.theme, profile, theme_prefs=prefs)
+        installed = install.user_js_body(self.theme, pref_files=["user.js"])
+        for text in ((profile / "user.js").read_text(encoding="utf-8"), installed):
+            self.assertNotIn("\ufeff", text)
+            self.assertIn(automatic, text)
+            self.assertIn(explicit, text)
+        self.assertEqual(install.theme_pref_names(self.theme), ["automatic.bom"])
+
+    @unittest.skipIf(os.name == "nt", "Windows forbids '*' in directory names")
+    def test_preference_filename_cannot_end_the_generated_comment(self):
+        relative = "odd*/prefs.js"
+        declaration = 'user_pref("explicit.odd", true);'
+        _write(self.theme, {relative: declaration})
+        code, _, err, session = self.run_try("--prefs", relative, launch=True)
+        self.assertEqual(code, 0, err)
+        prefs = session.call_args.kwargs["theme_prefs"]
+        installed = install.user_js_body(self.theme, pref_files=[relative])
+        for text in (prefs, installed):
+            self.assertEqual(text.count("*/"), 1)
+            self.assertTrue(text.rstrip("\n").endswith(f"*/\n{declaration}"))
+
     def test_an_unset_file_is_named_once_firefox_is_up(self):
         code, out, _, session = self.run_try(launch=True)
         self.assertEqual(code, 0)
@@ -624,6 +658,16 @@ class TryKeepTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("already exists", err)
         self.assertEqual((self.keep / "my-edits.css").read_text(), "keep this")
+        self.fetch.assert_not_called()
+
+    def test_shot_cannot_create_the_keep_destination(self):
+        for shot in (self.keep, self.keep / "shots"):
+            with self.subTest(shot=shot):
+                code, _, err = run_cli("try", "example/theme", "--ref", "main",
+                                       "--keep", str(self.keep), "--shot", str(shot))
+                self.assertEqual(code, 2)
+                self.assertIn("--shot must be outside", err)
+                self.assertFalse(self.keep.exists())
         self.fetch.assert_not_called()
 
     def test_only_a_successful_try_keeps_the_download(self):
