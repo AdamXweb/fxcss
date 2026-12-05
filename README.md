@@ -1852,6 +1852,21 @@ Pinned installs keep the `[images]` extra so the same line also brings in Pillow
 on older releases. Upgrade an existing pipx installation with
 `pipx upgrade fxcss`.
 
+### Reviewing a baseline after upgrading to 0.27
+
+Run `fxcss check` with your existing baseline, using the same operating system
+and Firefox build you used to create it. The first comparison can show an
+address bar without the automation stripes, a scrollbar that has finished
+fading, a History sidebar grouped by site, or a disabled Back button in a
+fresh private window. Selected stylesheets and preferences now also apply to
+screenshots taken in a separate Firefox session.
+
+Review the changed images and `capture-coverage.json` before running
+`fxcss check --update-baseline`. In particular, check the light and dark panel
+views. On some wide-gamut displays, a strongly coloured toolbar can make the
+screen check report those views as `unsupported`, even when Firefox is in
+front. Keep your existing baseline if it contains panel views you still need.
+
 ### Upgrading to 0.22
 
 The new `check` command requires baselines with a complete capture coverage
