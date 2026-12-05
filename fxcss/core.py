@@ -1506,13 +1506,46 @@ const sp = Services.scriptSecurityManager.getSystemPrincipal();
 Services.prefs.setBoolPref("privacy.userContext.enabled", true);
 const {ContextualIdentityService} = win;
 const ids = ContextualIdentityService.getPublicIdentities().slice(0, 3);
-for (const identity of ids) {
-  win.gBrowser.addTab(url, {triggeringPrincipal: sp, userContextId: identity.userContextId});
-}
-if (ids.length) {
-  win.gBrowser.selectedTab = win.gBrowser.tabs[win.gBrowser.tabs.length - 1];
-}
-return ids.map(i => i.userContextId);
+// History lists visits to this URL separately by identity, newest first.
+// Wait for each Places commit before the next container can start loading.
+const events = ["page-visited"];
+const observers = win.PlacesObservers;
+let recordsVisits = observers && Services.prefs.getBoolPref("places.history.enabled", true) &&
+  !win.document.documentElement.hasAttribute("privatebrowsingmode");
+return (async () => {
+  for (const {userContextId} of ids) {
+    const openTab = () => win.gBrowser.addTab(url, {triggeringPrincipal: sp, userContextId});
+    if (!recordsVisits) {
+      openTab();
+      continue;
+    }
+    let onVisit, timer;
+    try {
+      await new Promise(resolve => {
+        onVisit = visits => {
+          if (visits.some(v => v.url === url &&
+              (v.userContextId === undefined || v.userContextId === userContextId))) {
+            resolve();
+          }
+        };
+        observers.addListener(events, onVisit);
+        timer = win.setTimeout(() => {
+          // Some profiles suppress visits. Keep their container tabs usable.
+          recordsVisits = false;
+          resolve();
+        }, 8000);
+        openTab();
+      });
+    } finally {
+      win.clearTimeout(timer);
+      observers.removeListener(events, onVisit);
+    }
+  }
+  if (ids.length) {
+    win.gBrowser.selectedTab = win.gBrowser.tabs[win.gBrowser.tabs.length - 1];
+  }
+  return ids.map(i => i.userContextId);
+})();
 """
 
 OPEN_PRIVATE = """

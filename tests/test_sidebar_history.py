@@ -98,6 +98,69 @@ class GroupHistoryBySiteTests(unittest.TestCase):
         self.assertIn("December 3, 2026", state["headings"][0])
 
 
+@unittest.skipUnless(shutil.which("node"), "container fixture checks require Node")
+class ContainerHistoryTests(unittest.TestCase):
+    def test_each_container_visit_commits_before_the_next_tab_opens(self):
+        # An unrelated visit must not advance the fixture. Older Firefox
+        # reports the URL only, so exercise both versions of PlacesVisit.
+        harness = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const source = fs.readFileSync(0, "utf8");
+const url = "file:///docs.html";
+async function run(hasIdentity, policy = "normal") {
+  let listener, pending = false;
+  const tabs = [];
+  const win = {
+    setTimeout: (cb, ms) => setTimeout(cb, policy === "suppressed" ? 0 : ms),
+    clearTimeout,
+    document: {documentElement: {hasAttribute: () => policy === "private"}},
+    PlacesObservers: {
+      addListener(events, cb) { assert.equal(listener, undefined); listener = cb; },
+      removeListener(events, cb) { assert.equal(cb, listener); listener = undefined; },
+    },
+    ContextualIdentityService: {
+      getPublicIdentities: () => [1, 2, 3].map(userContextId => ({userContextId})),
+    },
+    gBrowser: { tabs, addTab(href, {userContextId}) {
+      assert.equal(href, url);
+      tabs.push({userContextId});
+      if (policy !== "normal") {
+        if (policy !== "suppressed" || userContextId > 1) { assert.equal(listener, undefined); }
+        return;
+      }
+      assert.equal(pending, false, "the previous visit has not committed");
+      pending = true;
+      const noise = [{url: "file:///other.html"}];
+      if (hasIdentity) { noise.push({url, userContextId: 0}); }
+      listener(noise);
+      setImmediate(() => {
+        pending = false;
+        listener([hasIdentity ? {url, userContextId} : {url}]);
+      });
+    }},
+  };
+  global.Services = {wm: {getMostRecentWindow: () => win},
+    prefs: {setBoolPref() {}, getBoolPref: () => policy !== "disabled"},
+    scriptSecurityManager: {getSystemPrincipal() {}}};
+  if (policy === "no-observer") { delete win.PlacesObservers; }
+  assert.deepEqual(await new Function(source)(url), [1, 2, 3]);
+  assert.equal(pending, false);
+  assert.equal(listener, undefined);
+  assert.equal(win.gBrowser.selectedTab, tabs[2]);
+}
+(async () => {
+  await run(true);
+  await run(false);
+  for (const policy of ["disabled", "private", "no-observer", "suppressed"]) {
+    await run(true, policy);
+  }
+})().catch(e => { console.error(e); process.exitCode = 1; });
+"""
+        subprocess.run([shutil.which("node"), "-e", harness],
+                       input=core.CONTAINER_TABS, text=True, check=True, timeout=30)
+
+
 class OpenSidebarPanelTests(unittest.TestCase):
     SITE = {"panel": "cards", "sort": "site", "headings": ["(local files)"], "dated": 0}
     DATED = {"panel": "cards", "sort": "date",
