@@ -78,7 +78,6 @@ class PrivateWindow:
                       core.FIXTURE_PAGES_STATE: "pages", core.OPEN_PRIVATE: "open",
                       core.CLOSE_PRIVATE_WINDOWS: "close", core.RESIZE: "resize"}
         self.handles = ["main"]
-        self.original = "main"
         self.events = []
         self.loaded = []
 
@@ -100,7 +99,7 @@ class PrivateWindow:
 
     def command(self, name, params=None):
         if name == "WebDriver:GetWindowHandle":
-            return self.original
+            return "main"
         if name == "WebDriver:GetWindowHandles":
             return list(self.handles)
         if name == "WebDriver:SwitchToWindow":
@@ -248,13 +247,6 @@ class PrivateWindowCaptureTests(unittest.TestCase):
         self.assertEqual(window.events[-2:], ["close", "switch to main"])
         self.assertEqual(window.handles, ["another", "main"])
 
-    def test_a_stale_current_handle_restores_a_surviving_fixture_tab(self):
-        window = PrivateWindow()
-        window.original = "discarded tab"
-        self.capture(window)
-        self.assertEqual(window.events[-2:], ["close", "switch to main"])
-        self.assertEqual(self.coverage["failed"], {})
-
     def test_a_window_that_cannot_be_closed_still_ends_the_run(self):
         # Carrying on with a second window open would photograph the wrong one.
         gone = core.MarionetteError("Marionette connection closed unexpectedly")
@@ -283,7 +275,7 @@ class PrivateWindowCaptureTests(unittest.TestCase):
 
 HARNESS = r"""
 const fs = require("node:fs");
-const {state, load, close, windows} = JSON.parse(fs.readFileSync(0, "utf8"));
+const {open, state, load, close, windows} = JSON.parse(fs.readFileSync(0, "utf8"));
 global.Ci = {nsIWebNavigation: {LOAD_FLAGS_REPLACE_HISTORY: 64}, nsILoadContext: "context"};
 const log = {loads: [], closed: []};
 
@@ -302,7 +294,7 @@ function fake(spec) {
   };
   const win = {
     name: spec.name,
-    windowUtils: {outerWindowID: spec.mode && spec.owned !== false ? 3 : 1},
+    browsingContext: {id: spec.mode && spec.owned !== false ? 3 : 1},
     document: {documentElement: {
       getAttribute: name => name === "privatebrowsingmode" ? spec.mode : null}},
     docShell: {QueryInterface(iface) {
@@ -330,8 +322,15 @@ const run = (source, newest, all, args = []) => {
 const states = windows.map(spec => run(state, fake(spec), [], ["3"]));
 const all = windows.filter(spec => spec.open).map(fake);
 const loaded = run(load, all[all.length - 1], all, ["file:///pages/start.html"]);
-const count = run(close, all[0], all, ["3"]);
-process.stdout.write(JSON.stringify({states, loaded, count, ...log}));
+const id = run(open, {OpenBrowserWindow: () => all[all.length - 1]}, all);
+const count = run(close, all[0], all, [id]);
+let closedUnidentified = false;
+const unidentified = {close() { closedUnidentified = true; }};
+try { run(open, {OpenBrowserWindow: () => unidentified}, []); } catch (e) {
+  if (!e.message.includes("no browsing context ID")) throw e;
+}
+const unknownCount = run(close, all[0], [unidentified, ...all], [null]);
+process.stdout.write(JSON.stringify({states, loaded, count, id, closedUnidentified, unknownCount, ...log}));
 """
 
 PRIVATE_PAGE = {"connected": True, "remote": True, "remoteTab": True,
@@ -379,7 +378,7 @@ class PrivateWindowScriptTests(unittest.TestCase):
         windows = [dict(spec, name=name) for name, (spec, _) in WINDOWS.items()]
         result = subprocess.run(
             [shutil.which("node"), "-e", HARNESS],
-            input=json.dumps({"state": core.PRIVATE_WINDOW_STATE,
+            input=json.dumps({"open": core.OPEN_PRIVATE, "state": core.PRIVATE_WINDOW_STATE,
                               "load": core.NAVIGATE_REPLACING,
                               "close": core.CLOSE_PRIVATE_WINDOWS, "windows": windows}),
             text=True, capture_output=True, check=True, timeout=120)
@@ -418,6 +417,11 @@ class PrivateWindowScriptTests(unittest.TestCase):
         # Not the main window, and not one that cannot say what it is.
         self.assertEqual(self.result["closed"], ["first page finished"])
         self.assertEqual(self.result["count"], 1)
+
+    def test_only_an_identifiable_window_can_be_handed_to_cleanup(self):
+        self.assertEqual(self.result["id"], "3")
+        self.assertTrue(self.result["closedUnidentified"])
+        self.assertEqual(self.result["unknownCount"], 0)
 
 
 if __name__ == "__main__":

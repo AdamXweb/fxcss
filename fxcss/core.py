@@ -1551,7 +1551,12 @@ return (async () => {
 OPEN_PRIVATE = """
 const win = Services.wm.getMostRecentWindow("navigator:browser");
 const opened = win.OpenBrowserWindow({private: true});
-return String(opened.windowUtils.outerWindowID);
+const id = opened.browsingContext?.id;
+if (id == null) {
+  opened.close();
+  throw new Error("the private Firefox window has no browsing context ID");
+}
+return String(id);
 """
 
 # Whether the newest browser window is a private one that can take a page load.
@@ -1574,7 +1579,7 @@ try {
   state.document = (context && !context.isDiscarded &&
                     context.currentWindowGlobal?.documentURI?.spec) || null;
   state.loading = browser?.webProgress?.isLoadingDocument ?? null;
-  state.ready = !!(String(win.windowUtils.outerWindowID) === arguments[0] &&
+  state.ready = !!(win.browsingContext && String(win.browsingContext.id) === arguments[0] &&
                    state.mode && state.connected && state.attached &&
                    state.document && state.document !== "about:blank" &&
                    state.loading === false);
@@ -1601,8 +1606,9 @@ return true;
 # The original window may also be private when user.js requests permanent
 # private browsing. Only close the window created by OPEN_PRIVATE.
 CLOSE_PRIVATE_WINDOWS = """
-for (const win of Services.wm.getEnumerator(null)) {
-  if (String(win.windowUtils.outerWindowID) === arguments[0]) {
+for (const win of Services.wm.getEnumerator("navigator:browser")) {
+  const id = win.browsingContext?.id;
+  if (id != null && String(id) === arguments[0]) {
     win.close();
     return 1;
   }
@@ -1714,13 +1720,6 @@ def _capture_private_view(session, outdir, coverage, timeout=PRIVATE_WINDOW_TIME
     finally:
         m.script(CLOSE_PRIVATE_WINDOWS, [window_id])
         time.sleep(1.5)
-        # Selecting or replacing fixture tabs through Firefox chrome can leave
-        # Marionette's current handle pointing to a tab that no longer exists.
-        remaining = m.command("WebDriver:GetWindowHandles")
-        if original not in remaining:
-            original = next((handle for handle in remaining if handle in before), None)
-        if original is None:
-            raise MarionetteError("the original Firefox window has no remaining handle")
         m.command("WebDriver:SwitchToWindow", {"handle": original})
 
 
