@@ -26,6 +26,57 @@ def wait_for_property(session, name, expected, attempts=40):
     return actual
 
 
+# What the History sidebar shows, in either of Firefox's two panels: the cards
+# of the current sidebar, or the top-level rows of the older Places tree.
+HISTORY_GROUPS = '''
+    const win = Services.wm.getMostRecentWindow("navigator:browser");
+    const doc = win.document.getElementById("sidebar").contentDocument;
+    const page = doc && doc.querySelector("sidebar-history");
+    if (page) {
+      const lists = [...page.shadowRoot.querySelectorAll("sidebar-tab-list")];
+      return {
+        grouping: page.controller.sortOption,
+        rows: lists.reduce((count, list) =>
+          count + list.shadowRoot.querySelectorAll("sidebar-tab-row").length, 0),
+        groups: [...page.shadowRoot.querySelectorAll("moz-card")].map(card => ({
+          heading: card.heading,
+          args: card.getAttribute("data-l10n-args"),
+        })),
+      };
+    }
+    const tree = doc && doc.getElementById("historyTree");
+    if (!tree || !tree.view) { return null; }
+    const shown = {grouping: "tree", rows: 0, groups: []};
+    for (let i = 0; i < tree.view.rowCount; i++) {
+      if (tree.view.getLevel(i) > 0) { shown.rows++; continue; }
+      shown.groups.push({
+        heading: tree.view.getCellText(i, tree.columns[0]), args: null});
+    }
+    return shown;
+'''
+
+
+def check_history_sidebar_carries_no_date(theme, firefox):
+    """The History sidebar must be captured the same on any day.
+
+    Firefox groups that panel by day and prints the day in each heading, so a
+    stored capture compared as changed on every later day. Asserted on what the
+    panel shows rather than on the clock: no heading may be built from a date
+    or hold a digit, and the visits must still be listed under one.
+    """
+    with core.Session(theme, firefox) as session:
+        session.setup_window()
+        assert core._open_sidebar_panel(session.m, "viewHistorySidebar"), \
+            "the History sidebar did not open"
+        shown = session.m.script(HISTORY_GROUPS)
+        assert shown and shown["groups"] and shown["rows"], shown
+        assert shown["grouping"] in ("site", "tree"), shown
+        for group in shown["groups"]:
+            assert group["args"] is None, shown
+            assert group["heading"], shown
+            assert not any(ch.isdigit() for ch in group["heading"]), shown
+
+
 def check_installed(theme, expected, profile, firefox):
     sheets = sorted((theme / "optional").glob("*.css"))
     install.install_theme(theme, profile, "local-fixture", sheets=sheets)
@@ -198,6 +249,8 @@ def main():
         root = Path(td)
         themes = write_themes(root)
         assert [theme.name for theme in themes] == list(EXPECTED_LAYOUTS), themes
+        check_history_sidebar_carries_no_date(themes[0], firefox)
+        print("history sidebar: visits are listed under a heading with no date in it", flush=True)
         for theme in themes:
             profile = root / (theme.name + " profile")
             profile.mkdir()
