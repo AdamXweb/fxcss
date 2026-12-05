@@ -628,7 +628,8 @@ class TryPrefsTests(unittest.TestCase):
         self.addCleanup(child.__exit__)
         for session in (first, child):
             entry = (session.profile / "chrome/userChrome.css").read_text(encoding="utf-8")
-            self.assertLess(entry.index(chosen[0].as_uri()), entry.index(chosen[1].as_uri()))
+            first_uri, last_uri = (sheet.resolve().as_uri() for sheet in chosen)
+            self.assertLess(entry.index(first_uri), entry.index(last_uri))
             self.assertIn(prefs, (session.profile / "user.js").read_text(encoding="utf-8"))
         self.assertNotEqual(first.profile, child.profile)
         self.assertIn("test.view", (child.profile / "user.js").read_text(encoding="utf-8"))
