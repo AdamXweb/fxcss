@@ -1047,11 +1047,16 @@ restyled tab strip, say — leaves it alone:
 Panels are separate OS windows that Marionette cannot see, so these four are
 taken with a screen capture of the panel's area. That briefly brings the
 capture Firefox to the front. The capture is first checked against Marionette's
-own image of the window; when it cannot see Firefox (no screen-recording
-permission on macOS, a Wayland session,
-another window on top) the panel views are reported as unsupported with that
-reason rather than captured wrong. A Firefox without the search engine button
-skips its two views the same way.
+own image of the window. A check that shows something else, such as a window
+that came to the front at that moment, is made again with Firefox brought to
+the front first, three times in all. When the screen cannot be captured at all
+(no screen-recording permission on macOS, a Wayland session), or still does not
+show Firefox after the third check, the panel views are reported as unsupported
+with that reason rather than captured wrong. The command still succeeds, so
+look for `unsupported` in its output. The line printed just before the panel
+views says what the check found, and it is a `warning:` when the cause may only
+have been a window that stayed in front. A Firefox without the search engine
+button skips its two views the same way.
 
 These views run in a browser session of their own, so the pointer and hover
 locks they use never reach the window views. Its window is up to 1280×900 and
@@ -1059,6 +1064,16 @@ never larger than the screen, so an open panel lies wholly over Firefox: its
 translucent edges and rounded corners show the browser, not your desktop.
 Anything the system draws on top during the capture is photographed too, so a
 notification that pops up over a panel appears in that view; rerun if one did.
+
+Firefox closes a panel when another application comes to the front, and a
+window that comes in front of Firefox hides one that stays open, so leave the
+machine alone while these views are taken. Each panel capture checks that the
+panel is still open and that the screen still shows Firefox's navigation bar.
+When either is not so the panel is opened again, three times in all. If that
+does not work the view is recorded as failed, the rest of the run carries on,
+and the command ends with one line naming the view and a non-zero exit status,
+so `fxcss check` cannot pass without it. Run the capture again. Something that
+covers a panel and leaves the navigation bar clear is not noticed.
 
 ### fxcss compare
 
@@ -1836,6 +1851,21 @@ pip install "fxcss[images]==0.26.0"
 Pinned installs keep the `[images]` extra so the same line also brings in Pillow
 on older releases. Upgrade an existing pipx installation with
 `pipx upgrade fxcss`.
+
+### Reviewing a baseline after upgrading to 0.27
+
+Run `fxcss check` with your existing baseline, using the same operating system
+and Firefox build you used to create it. The first comparison can show an
+address bar without the automation stripes, a scrollbar that has finished
+fading, a History sidebar grouped by site, or a disabled Back button in a
+fresh private window. Selected stylesheets and preferences now also apply to
+screenshots taken in a separate Firefox session.
+
+Review the changed images and `capture-coverage.json` before running
+`fxcss check --update-baseline`. In particular, check the light and dark panel
+views. On some wide-gamut displays, a strongly coloured toolbar can make the
+screen check report those views as `unsupported`, even when Firefox is in
+front. Keep your existing baseline if it contains panel views you still need.
 
 ### Upgrading to 0.22
 
