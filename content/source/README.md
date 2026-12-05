@@ -73,6 +73,7 @@ repository to `fxcss try`.
 ```bash
 fxcss try adamXweb/WhiteSurFirefoxThemeMacOS
 fxcss try github.com/owner/theme --with compact-tabs
+fxcss try owner/theme --prefs user.js   # also set a preference file it ships
 fxcss try owner/theme --info            # report what's there, launch nothing
 fxcss try ~/src/my-theme                # a theme folder on this computer
 ```
@@ -109,7 +110,7 @@ It reports what it found before doing anything:
     …
 
   Setup beyond the files  1 automatic · 3 to check
-    ✓ automatic  3 prefs in configuration/user.js  in fxcss's own block
+    ✓ automatic  3 prefs in configuration/user.js  in the throwaway profile
     ! check      Firefox's native vertical tabs
                  a setting in Firefox's own sidebar options
     …
@@ -126,9 +127,15 @@ SHA. A browser URL for a branch or folder
 (`https://github.com/owner/theme/tree/photon-style/themes/one`) is read as
 meaning that branch and that folder, and the branch is then *tracked* rather
 than pinned. `--with name,name` layers on the theme's optional stylesheets so
-you can see a variant without hunting through install flags. `--shot dir`
-captures the standard screenshots instead of opening a window, and `--keep dir`
-leaves the download behind so you can start editing it with `watch`.
+you can see a variant without hunting through install flags. `--prefs user.js`
+loads the file's `user_pref(...)` declarations into the throwaway profile.
+You can name a shipped preference file by its repository-relative path, even
+when the checklist did not discover its name. Quote paths that contain spaces,
+for example `--prefs "Dark Mode/user.js"`. Some themes switch their rules on
+from these files. When a theme ships a user.js that you have left unset, `try`
+says so once Firefox is up. `--shot dir` captures the standard screenshots
+with the selected preferences and stylesheets. After a successful run,
+`--keep dir` saves the download in a new directory for editing with `watch`.
 
 #### How the theme is found
 
@@ -158,7 +165,8 @@ files, read from the files it ships and its README — preference files outside
 `configuration/user.js` (with their pref names), `.uc.js` scripts that need a
 userChrome.js loader, extension settings to import, fonts, forks and platform
 effects. Each item is *required*, *optional* or *unknown*, with the evidence.
-Nothing on it is applied automatically; see `install --prefs` below.
+Nothing on it is applied automatically: `try --prefs` sets a listed preference
+file in the throwaway profile, and `install --prefs` (below) writes it to yours.
 
 #### Private repositories, other hosts and local folders
 
@@ -993,7 +1001,9 @@ mode — and three that a theme is most likely to have never been tested in:
 
 - **Sidebar — bookmarks and history.** Both panels, with their trees expanded,
   because a fresh profile shows them collapsed and a collapsed panel has almost
-  nothing in it to style.
+  nothing in it to style. History is grouped by site rather than by day: a day
+  heading prints the date, so the view would differ from its baseline on every
+  later day.
 - **Vertical tabs.** Firefox 133+ does not restyle the tab strip here, it
   *moves* it: `#tabbrowser-tabs` leaves `#TabsToolbar` for `#vertical-tabs`, so
   every `#TabsToolbar > …` rule a theme owns silently stops matching while its
