@@ -98,6 +98,8 @@ class PrivateWindow:
         return answer
 
     def command(self, name, params=None):
+        if name == "WebDriver:GetWindowHandle":
+            return "main"
         if name == "WebDriver:GetWindowHandles":
             return list(self.handles)
         if name == "WebDriver:SwitchToWindow":
@@ -107,7 +109,7 @@ class PrivateWindow:
 
 
 class PrivateWindowCaptureTests(unittest.TestCase):
-    def capture(self, window, timeout=30):
+    def capture(self, window, timeout=30, shot_error=None):
         session = core.Session.__new__(core.Session)
         session.m = window
         session.urls = {"start.html": URL}
@@ -120,6 +122,8 @@ class PrivateWindowCaptureTests(unittest.TestCase):
         def shot(m, outdir, name, **options):
             window.events.append("shot")
             self.shots.append((m, outdir, name, options))
+            if shot_error:
+                raise shot_error
 
         with patch.object(core.time, "sleep", self.clock.sleep), \
                 patch.object(core.time, "monotonic", self.clock.monotonic), \
@@ -233,6 +237,14 @@ class PrivateWindowCaptureTests(unittest.TestCase):
         self.assert_skipped(window, output, "private window could not be prepared")
         self.assertEqual(window.events, ["open", "close", "switch to main"])
 
+    def test_a_failed_screenshot_restores_the_original_window(self):
+        window = PrivateWindow()
+        window.handles.insert(0, "another")
+        with self.assertRaisesRegex(OSError, "disk full"):
+            self.capture(window, shot_error=OSError("disk full"))
+        self.assertEqual(window.events[-2:], ["close", "switch to main"])
+        self.assertEqual(window.handles, ["another", "main"])
+
     def test_a_window_that_cannot_be_closed_still_ends_the_run(self):
         # Carrying on with a second window open would photograph the wrong one.
         gone = core.MarionetteError("Marionette connection closed unexpectedly")
@@ -245,10 +257,10 @@ class PrivateWindowCaptureTests(unittest.TestCase):
         clock = Clock()
         with patch.object(core.time, "sleep", clock.sleep), \
                 patch.object(core.time, "monotonic", clock.monotonic):
-            self.assertEqual(core._wait_for_private_window(window, clock.now + 30), READY)
+            self.assertEqual(core._wait_for_private_window(window, clock.now + 30, "private"), READY)
             self.assertEqual(clock.sleeps, [0.25, 0.25])
             window = PrivateWindow(states=[BLANK])
-            self.assertEqual(core._wait_for_private_window(window, clock.now), BLANK)
+            self.assertEqual(core._wait_for_private_window(window, clock.now, "private"), BLANK)
             self.assertEqual(window.events, ["state"])
 
     def test_capture_views_hands_the_window_to_this_step(self):
@@ -280,6 +292,7 @@ function fake(spec) {
   };
   const win = {
     name: spec.name,
+    windowUtils: {outerWindowID: spec.mode && spec.owned !== false ? 3 : 1},
     document: {documentElement: {
       getAttribute: name => name === "privatebrowsingmode" ? spec.mode : null}},
     docShell: {QueryInterface(iface) {
@@ -304,10 +317,10 @@ const run = (source, newest, all, args = []) => {
   };
   return new Function(source)(...args);
 };
-const states = windows.map(spec => run(state, fake(spec), []));
+const states = windows.map(spec => run(state, fake(spec), [], ["3"]));
 const all = windows.filter(spec => spec.open).map(fake);
 const loaded = run(load, all[all.length - 1], all, ["file:///pages/start.html"]);
-const count = run(close, all[0], all);
+const count = run(close, all[0], all, ["3"]);
 process.stdout.write(JSON.stringify({states, loaded, count, ...log}));
 """
 
@@ -318,6 +331,8 @@ WINDOWS = {
     "the main window is still the newest": (
         {"mode": None, "browser": dict(PRIVATE_PAGE, document="file:///pages/docs.html"),
          "open": True}, False),
+    "pre-existing permanently private main window": (
+        {"mode": "permanent", "browser": dict(PRIVATE_PAGE), "open": True, "owned": False}, False),
     "no browser yet": ({"mode": "temporary", "browser": None}, False),
     "browser not connected": (
         {"mode": "temporary", "browser": dict(PRIVATE_PAGE, connected=False)}, False),
