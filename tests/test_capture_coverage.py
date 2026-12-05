@@ -28,6 +28,26 @@ class CaptureCoverageTests(unittest.TestCase):
         self.assertFalse((self.root / "dark-01-window.png").exists())
         self.assertTrue((self.root / capture.REPORT).is_file())
 
+    def test_reused_directory_replaces_generated_metadata_links(self):
+        target = self.root / "existing"
+        target.write_text("original")
+        missing = self.root / "missing"
+        for name in (capture.REPORT, "render-info.json"):
+            (self.root / name).symlink_to(target)
+        (self.root / capture.LAYOUT).symlink_to(missing)
+
+        def partial(session, out, modes, variants, toolbar, coverage):
+            for name in (capture.LAYOUT, "render-info.json"):
+                (out / name).write_text("{}")
+            return {}
+
+        with patch.object(core, "_capture_views", partial), self.assertRaises(ValueError):
+            core.capture_views(None, self.root)
+        self.assertEqual(target.read_text(), "original")
+        self.assertFalse(missing.exists())
+        for name in (capture.LAYOUT, capture.REPORT, "render-info.json"):
+            self.assertFalse((self.root / name).is_symlink())
+
     def test_interruption_records_unfinished_views_without_accepting_the_capture(self):
         def interrupt(session, out, modes, variants, toolbar, coverage):
             self.png("light-01-window")
