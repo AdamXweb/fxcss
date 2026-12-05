@@ -27,8 +27,13 @@ CATEGORIES = ("Window", "Tabs", "Toolbars", "Address bar", "Find bar", "Sidebar"
 # a run may skip it, each an explicitly detected capability.
 View = namedtuple("View", "key title category schemes since unsupported")
 
-SCREEN_CAPTURE_REASONS = ("screen capture needs Pillow",
-                          "screen capture cannot see the Firefox window")
+# The panel views are photographed from the screen. SCREEN_NOT_SEEN covers a
+# capture that cannot be made at all (no screen-recording permission, a Wayland
+# session) and one that still shows something other than Firefox after Firefox
+# has been brought to the front several times.
+NO_PILLOW = "screen capture needs Pillow"
+SCREEN_NOT_SEEN = "screen capture cannot see the Firefox window"
+SCREEN_CAPTURE_REASONS = (NO_PILLOW, SCREEN_NOT_SEEN)
 NO_SEARCH_BUTTON = "no search engine button on this Firefox"
 # Why a panel view failed: its panel is photographed from the screen, and was
 # closed or behind another window every time. Never an accepted reason to skip.

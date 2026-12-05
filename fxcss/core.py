@@ -2146,30 +2146,55 @@ def _screen_difference(m, apart_from=None):
     return sum(i * n for i, n in enumerate(histogram)) / max(1, own.width * own.height)
 
 
+# How many times the screen is checked for Firefox before the panel views are
+# given up on. Once is not enough: a window that comes to the front between
+# Firefox being brought forward and the screen being captured is gone again a
+# moment later, and one failed check used to cost a run every panel view.
+SCREEN_CHECK_ATTEMPTS = 3
+
+
 def _screen_capture_problem(m):
     """None when a screen capture shows this Firefox window, else the reason.
 
     Checked against Marionette's own capture of the navigation bar, so a
     missing screen-recording permission, another window on top or a display
     the capture cannot reach is reported rather than photographed.
+
+    A screen that shows something else is checked SCREEN_CHECK_ATTEMPTS times
+    in all, with Firefox brought to the front again before each check. A
+    capture that cannot be made at all is not tried again: nothing about it
+    changes between one check and the next.
     """
+    from . import capture
     try:
         from PIL import Image, ImageChops, ImageGrab  # noqa: F401
     except ImportError:
-        return "screen capture needs Pillow"
-    m.async_script(ACTIVATE_WINDOW)
-    try:
-        mean = _screen_difference(m)
-    except MarionetteError:
-        raise
-    except Exception as exc:
-        print(f"  note: screen capture failed: {str(exc)[:120]}", flush=True)
-        return "screen capture cannot see the Firefox window"
-    if mean > SCREEN_DIFFERENCE_LIMIT:
-        print(f"  note: the screen shows something other than Firefox there "
-              f"(mean difference {mean:.1f})", flush=True)
-        return "screen capture cannot see the Firefox window"
-    return None
+        return capture.NO_PILLOW
+    for attempt in range(1, SCREEN_CHECK_ATTEMPTS + 1):
+        m.async_script(ACTIVATE_WINDOW)
+        try:
+            mean = _screen_difference(m)
+        except MarionetteError:
+            raise
+        except Exception as exc:
+            print(f"  note: screen capture failed: {str(exc)[:120]}", flush=True)
+            return capture.SCREEN_NOT_SEEN
+        if mean <= SCREEN_DIFFERENCE_LIMIT:
+            return None
+        if attempt < SCREEN_CHECK_ATTEMPTS:
+            print(f"  note: the screen shows something other than Firefox there "
+                  f"(mean difference {mean:.1f}); bringing Firefox to the front and "
+                  f"checking again (attempt {attempt + 1} of {SCREEN_CHECK_ATTEMPTS})",
+                  flush=True)
+            # Whatever took the front gets a moment to finish with it.
+            time.sleep(1.0)
+    # A warning, not a note: this may only be a window that stayed in front,
+    # and the run goes on to pass without its panel views.
+    print(f"  warning: the screen still shows something other than Firefox there after "
+          f"{SCREEN_CHECK_ATTEMPTS} checks (mean difference {mean:.1f}), so the panel "
+          f"views are skipped; if another window was in front of Firefox, run the "
+          f"capture again without using the machine", flush=True)
+    return capture.SCREEN_NOT_SEEN
 
 
 def _open_search_menu(m):
