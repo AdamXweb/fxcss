@@ -12,6 +12,9 @@ from unittest.mock import patch
 from PIL import Image
 from fxcss import capture, check, cli, compare
 
+# The real command: ProjectCheckTests replaces it with a stand-in capture.
+REAL_SHOT = cli.cmd_shot
+
 
 class ComparisonIntegrityTests(unittest.TestCase):
     def setUp(self):
@@ -483,6 +486,35 @@ class ProjectCheckTests(unittest.TestCase):
         self.assertIn("Firefox lost its window", report)
         self.assertIn("Captured views (1, partial run)", report)
         self.assertIn("(stable/shots/light-01-window.png)", report)
+
+    def test_a_panel_that_would_not_stay_open_fails_the_check_and_says_why(self):
+        from unittest.mock import MagicMock, Mock
+        from fxcss import core
+        self.config(baseline=".fxcss/baseline")
+        view = "dark-10-account-panel"
+        # A panel that has closed reports a rectangle of 0,0,0,0.
+        browser = Mock()
+        browser.async_script.side_effect = lambda script, args=None: (
+            {"rect": [0, 0, 0, 0]} if script == core.OPEN_PANEL else True)
+
+        def views(session, outdir, modes, variants, toolbar, coverage):
+            for name in self.views:
+                if name != view:
+                    Image.new("RGB", (16, 8), "grey").save(outdir / f"{name}.png")
+            core._panel_view(browser, outdir, view, "account-panel", coverage)
+            return {"version": "150", "os": "test"}
+
+        with patch.object(cli, "cmd_shot", REAL_SHOT), \
+                patch.object(cli, "choose_firefox", return_value="firefox"), \
+                patch.object(core, "Session", MagicMock()), \
+                patch.object(core, "_capture_views", views), patch.object(core.time, "sleep"):
+            self.assertEqual(self.run_check("--update-baseline"), 2)
+        path, = self.summaries()
+        report = path.with_name("report.md").read_text()
+        self.assertIn(f"capture failed: could not capture {view}: {capture.PANEL_LOST}", report)
+        self.assertIn(f"Failed view `{view}`: {capture.PANEL_LOST}", report)
+        self.assertIn(f"Captured views ({len(self.views) - 1}, partial run)", report)
+        self.assertFalse((self.theme / ".fxcss/baseline").exists())
 
     def test_interruption_writes_report_and_stops_other_browsers(self):
         self.config(firefox=["stable", "beta"], baseline=".fxcss/baseline")

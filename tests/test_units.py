@@ -4578,6 +4578,287 @@ class ConfirmPromptTests(unittest.TestCase):
         self.assertEqual(self.asked("    Deeper?"), "    Deeper? [Y/n] ")
 
 
+class PanelCaptureTests(unittest.TestCase):
+    """A panel captured from the screen has to be open, and showing, when it is.
+
+    Firefox closes its panels when another application comes to the front, and
+    a closed panel reports a rectangle of 0,0,0,0. Asking the system to capture
+    that area ended the whole run in a traceback. A window in front of one that
+    stayed open was saved as the panel.
+    """
+
+    VIEW = "dark-10-account-panel"
+    RECT = [100, 80, 320, 240]
+
+    def setUp(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from fxcss import core
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.out = self.root / "shots"
+        self.out.mkdir()
+        self.grabbed, self.differences, self.compared = [], [], []
+        self.real_difference = core._screen_difference
+
+        def grab(box):
+            self.grabbed.append(box)
+            self.assertGreaterEqual(min(box[2:]), 1, "an empty area was sent to the screen capture")
+            return Image.new("RGB", (round(box[2]), round(box[3])), "navy")
+
+        def difference(m, apart_from=None):
+            """The screen shows Firefox unless a test says how far from it it is."""
+            self.compared.append(apart_from)
+            return self.differences.pop(0) if self.differences else 0
+
+        for patcher in (patch.object(core, "_screen_grab", grab),
+                        patch.object(core, "_screen_difference", difference),
+                        patch.object(core.time, "sleep")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def browser(self, openings, after_capture=()):
+        """A stand-in browser: what each opening of the panel reports, then what
+        is still open each time its area has been captured."""
+        from unittest.mock import Mock
+        from fxcss import core
+        openings, after_capture = iter(openings), iter(after_capture)
+        answers = {core.SCREEN_GEOMETRY: lambda: {"scale": 1, "dpr": 2},
+                   core.PANEL_RECT: lambda: next(after_capture)}
+        m = Mock()
+        m.async_script.side_effect = lambda script, args=None: (
+            next(openings) if script == core.OPEN_PANEL else True)
+        m.script.side_effect = lambda script, args=None: answers.get(script, lambda: True)()
+        return m
+
+    def calls(self, method, script):
+        return sum(call.args[0] == script for call in method.call_args_list)
+
+    def shot(self, m):
+        """`fxcss shot` with every view captured but the account panel, which
+        goes through the real panel code against the stand-in browser."""
+        import argparse
+        import contextlib
+        import io
+        from unittest.mock import MagicMock, patch
+        from PIL import Image
+        from fxcss import capture, cli, core
+        theme = self.root / "theme"
+        (theme / "chrome").mkdir(parents=True)
+        (theme / "chrome" / "userChrome.css").write_text("", encoding="utf-8")
+
+        def views(session, outdir, modes, variants, toolbar, coverage):
+            for name in capture.expected_views():
+                if name != self.VIEW:
+                    Image.new("RGB", (4, 4)).save(outdir / f"{name}.png")
+            core._panel_view(m, outdir, self.VIEW, "account-panel", coverage)
+            return {"version": "150.0"}
+
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(core, "Session", MagicMock()), \
+                patch.object(core, "_capture_views", views), \
+                patch.object(cli, "choose_firefox", return_value="firefox"), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.cmd_shot(argparse.Namespace(theme=theme, firefox=None, out=self.out))
+        return code, out.getvalue(), err.getvalue()
+
+    def panel_shot(self, m, which="account-panel"):
+        import contextlib
+        import io
+        from fxcss import core
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = core._panel_shot(m, self.out, self.VIEW, which)
+        return result, out.getvalue()
+
+    def test_a_panel_with_no_rectangle_fails_its_view_in_one_line(self):
+        from fxcss import capture, core
+        m = self.browser([{"rect": [0, 0, 0, 0]}] * core.PANEL_ATTEMPTS)
+        code, out, err = self.shot(m)
+        self.assertEqual(code, 2)
+        self.assertEqual(err, f"error: could not capture {self.VIEW}: {capture.PANEL_LOST}\n")
+        self.assertIn("Firefox probably lost focus", err)
+        self.assertIn("run the capture again without using the machine", err)
+        self.assertNotIn("Traceback", out + err)
+        self.assertEqual(self.grabbed, [])
+        self.assertEqual(self.calls(m.async_script, core.OPEN_PANEL), core.PANEL_ATTEMPTS)
+        self.assertIn(f"  failed {self.VIEW}: {capture.PANEL_LOST}\n", out)
+        self.assertFalse((self.out / f"{self.VIEW}.png").exists())
+        views = json.loads((self.out / capture.REPORT).read_text(encoding="utf-8"))["views"]
+        self.assertEqual(views[self.VIEW], {"status": "failed", "reason": capture.PANEL_LOST})
+        # The run carried on: every other view is there to look at.
+        self.assertEqual({v["status"] for name, v in views.items() if name != self.VIEW},
+                         {"captured"})
+        with self.assertRaisesRegex(ValueError, "incomplete capture: " + self.VIEW):
+            capture.validate_coverage(self.out)
+
+    def test_a_panel_that_closed_is_opened_again_and_captured(self):
+        from PIL import Image
+        from fxcss import capture, core
+        m = self.browser([{"rect": [0, 0, 0, 0]}, {"rect": self.RECT}], after_capture=[self.RECT])
+        code, out, err = self.shot(m)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.calls(m.async_script, core.OPEN_PANEL), 2)
+        # Brought to the front again before each opening, and closed after each.
+        self.assertEqual(self.calls(m.async_script, core.ACTIVATE_WINDOW), 2)
+        self.assertEqual(self.calls(m.script, core.CLOSE_PANELS), 2)
+        self.assertIn(f"  note: {self.VIEW}: the panel had no size; opening it again "
+                      "(attempt 2 of 3)\n", out)
+        self.assertEqual(self.grabbed[0], (100, 80, 320, 240))
+        with Image.open(self.out / f"{self.VIEW}.png") as image:
+            self.assertEqual(image.size, (640, 480))
+        views = json.loads((self.out / capture.REPORT).read_text(encoding="utf-8"))["views"]
+        self.assertEqual(views[self.VIEW], {"status": "captured"})
+
+    def test_every_way_of_having_no_panel_is_retried_then_given_up(self):
+        from fxcss import core
+        for opening in ({"rect": [0, 0, 0, 0]}, {"rect": [100, 80, 0, 240]},
+                        {"closed": "the panel closed as soon as it opened"},
+                        {"closed": "the panel did not open"}):
+            with self.subTest(opening=opening):
+                m = self.browser([opening] * core.PANEL_ATTEMPTS)
+                with self.assertRaises(core.PanelLost):
+                    self.panel_shot(m)
+                self.assertEqual(self.calls(m.async_script, core.OPEN_PANEL), core.PANEL_ATTEMPTS)
+                self.assertEqual(self.calls(m.script, core.CLOSE_PANELS), core.PANEL_ATTEMPTS)
+                self.assertEqual(self.grabbed, [])
+
+    def test_a_capture_is_discarded_when_the_panel_closed_during_it(self):
+        from fxcss import core
+        # Two captures of what a closed panel leaves behind agree with each
+        # other, so agreement alone would save the page as the panel.
+        m = self.browser([{"rect": self.RECT}] * core.PANEL_ATTEMPTS,
+                         after_capture=[None] * core.PANEL_ATTEMPTS)
+        with self.assertRaises(core.PanelLost):
+            self.panel_shot(m)
+        self.assertGreaterEqual(len(self.grabbed), core.PANEL_ATTEMPTS)
+        self.assertEqual(list(self.out.glob("*.png")), [])
+
+        m = self.browser([{"rect": self.RECT}] * 2, after_capture=[None, self.RECT])
+        result, out = self.panel_shot(m)
+        self.assertIsNone(result)
+        self.assertIn("the panel closed while it was being captured; opening it again", out)
+        self.assertTrue((self.out / f"{self.VIEW}.png").is_file())
+
+    def test_a_window_in_front_of_firefox_is_not_saved_as_the_panel(self):
+        from fxcss import core
+        # Firefox goes on calling a panel open, with a size, behind another
+        # window, so only the screen can say the capture is of something else.
+        self.differences = [200] * core.PANEL_ATTEMPTS
+        m = self.browser([{"rect": self.RECT}] * core.PANEL_ATTEMPTS,
+                         after_capture=[self.RECT] * core.PANEL_ATTEMPTS)
+        with self.assertRaises(core.PanelLost):
+            self.panel_shot(m)
+        self.assertEqual(self.compared, [self.RECT] * core.PANEL_ATTEMPTS)
+        self.assertEqual(list(self.out.glob("*.png")), [])
+
+        self.differences = [200]
+        m = self.browser([{"rect": self.RECT}] * 2, after_capture=[self.RECT] * 2)
+        result, out = self.panel_shot(m)
+        self.assertIsNone(result)
+        self.assertIn("another window was in front of Firefox; opening it again", out)
+        self.assertTrue((self.out / f"{self.VIEW}.png").is_file())
+
+    def test_the_screen_is_compared_with_firefox_apart_from_the_panel(self):
+        import io
+        from unittest.mock import Mock, patch
+        from PIL import Image
+        from fxcss import core
+        # A 200x100 window at twice the density, 300,150 on the screen, with a
+        # navy navigation bar 10 down and 40 tall.
+        window = Image.new("RGB", (400, 200), "white")
+        window.paste("navy", (0, 20, 400, 100))
+        png = io.BytesIO()
+        window.save(png, "PNG")
+        m = Mock()
+        m.script.return_value = {"x": 300, "y": 150, "dpr": 2, "scale": 1,
+                                 "navbar": [0, 10, 200, 40]}
+
+        def difference(on_screen, apart_from=None):
+            with patch.object(core, "_screen_grab", return_value=on_screen) as grab, \
+                    patch.object(core, "_capture_png", return_value=png.getvalue()):
+                result = self.real_difference(m, apart_from)
+            self.assertEqual(grab.call_args.args[0], (300, 160, 200, 40))
+            return result
+
+        self.assertLess(difference(Image.new("RGB", (200, 40), "navy")), 1)
+        self.assertGreater(difference(Image.new("RGB", (200, 40), "white")),
+                           core.SCREEN_DIFFERENCE_LIMIT)
+        # A panel a theme has moved over the right half of the navigation bar
+        # is on the screen and not in Firefox's own picture of its window.
+        under_panel = Image.new("RGB", (200, 40), "navy")
+        under_panel.paste("white", (100, 0, 200, 40))
+        self.assertGreater(difference(under_panel), core.SCREEN_DIFFERENCE_LIMIT)
+        self.assertLess(difference(under_panel, apart_from=[400, 150, 100, 300]), 1)
+
+    def test_a_search_menu_that_will_not_open_is_a_failure_not_a_skip(self):
+        from unittest.mock import patch
+        from fxcss import core
+        m = self.browser([])
+        with patch.object(core, "_open_search_menu", return_value=False) as click, \
+                self.assertRaises(core.PanelLost):
+            self.panel_shot(m, "search-menu")
+        self.assertEqual(click.call_count, 2 * core.PANEL_ATTEMPTS)
+
+    def test_a_missing_button_is_unsupported_and_not_retried(self):
+        import contextlib
+        import io
+        from fxcss import core
+        reason = "no account button on this Firefox"
+        m = self.browser([{"skip": reason}])
+        coverage = {"unsupported": {}, "failed": {}}
+        with contextlib.redirect_stdout(io.StringIO()):
+            core._panel_view(m, self.out, self.VIEW, "account-panel", coverage)
+        self.assertEqual(coverage, {"unsupported": {self.VIEW: reason}, "failed": {}})
+        self.assertEqual(self.calls(m.async_script, core.OPEN_PANEL), 1)
+
+    def test_a_screen_that_cannot_be_captured_never_opens_the_panel(self):
+        import contextlib
+        import io
+        from fxcss import capture, core
+        m = self.browser([])
+        coverage = {"unsupported": {}, "failed": {}}
+        with contextlib.redirect_stdout(io.StringIO()):
+            core._panel_view(m, self.out, self.VIEW, "account-panel", coverage,
+                             capture.SCREEN_CAPTURE_REASONS[1])
+        self.assertEqual(coverage["unsupported"], {self.VIEW: capture.SCREEN_CAPTURE_REASONS[1]})
+        m.async_script.assert_not_called()
+
+    def test_the_closing_line_names_each_failed_view_once(self):
+        from fxcss import capture
+        line = capture.failure_summary({"light-08-app-menu": capture.PANEL_LOST,
+                                        "dark-10-account-panel": capture.PANEL_LOST})
+        self.assertEqual(line, "could not capture dark-10-account-panel, light-08-app-menu: "
+                               + capture.PANEL_LOST)
+        self.assertNotIn("\n", line)
+
+    def test_check_shows_a_failed_view_as_it_happens(self):
+        import io
+        from fxcss import capture, check
+        log, terminal = io.StringIO(), io.StringIO()
+        progress = check.CaptureProgress(log, terminal, 43)
+        progress.write("  captured dark-09-extensions-panel.png (94 KB)\n"
+                       f"  failed {self.VIEW}: {capture.PANEL_LOST}\n")
+        self.assertEqual(terminal.getvalue().splitlines()[1],
+                         f"  view 2/43: {self.VIEW} failed ({capture.PANEL_LOST})")
+        self.assertIn(f"  failed {self.VIEW}: ", log.getvalue())
+
+    def test_a_failed_capture_from_any_command_is_one_line_and_not_a_pass(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from fxcss import capture, cli, core
+        message = capture.failure_summary({self.VIEW: capture.PANEL_LOST})
+        err = io.StringIO()
+        # `try --shot` has no handler of its own for a failed capture.
+        with patch.object(cli, "cmd_try", side_effect=core.CaptureError(message)), \
+                contextlib.redirect_stderr(err):
+            code = cli.main(["try", "owner/theme", "--shot", str(self.out)])
+        self.assertEqual(code, 2)
+        self.assertEqual(err.getvalue().strip(), "error: " + message)
+
+
 class SubcommandUsageTests(unittest.TestCase):
     """Every subcommand introduces itself as `fxcss <name>`.
 
