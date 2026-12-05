@@ -1060,6 +1060,16 @@ translucent edges and rounded corners show the browser, not your desktop.
 Anything the system draws on top during the capture is photographed too, so a
 notification that pops up over a panel appears in that view; rerun if one did.
 
+Firefox closes a panel when another application comes to the front, and a
+window that comes in front of Firefox hides one that stays open, so leave the
+machine alone while these views are taken. Each panel capture checks that the
+panel is still open and that the screen still shows Firefox's navigation bar.
+When either is not so the panel is opened again, three times in all. If that
+does not work the view is recorded as failed, the rest of the run carries on,
+and the command ends with one line naming the view and a non-zero exit status,
+so `fxcss check` cannot pass without it. Run the capture again. Something that
+covers a panel and leaves the navigation bar clear is not noticed.
+
 ### fxcss compare
 
 ```bash

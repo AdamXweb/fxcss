@@ -3723,9 +3723,9 @@ def main(argv=None):
     except LayoutError as exc:
         print(f"\nerror: {exc}", file=sys.stderr)
         return 2
-    except (FetchError, core.MarionetteError) as exc:
-        # Expected fetch and browser failures get a concise diagnostic rather
-        # than a traceback; programming errors still propagate.
+    except (FetchError, core.MarionetteError, core.CaptureError) as exc:
+        # Expected fetch, browser and capture failures get a concise diagnostic
+        # rather than a traceback; programming errors still propagate.
         print(f"\nerror: {exc}", file=sys.stderr)
         return 2
 

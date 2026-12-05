@@ -162,6 +162,11 @@ class CaptureProgress:
                 name, _, reason = line.removeprefix("  unsupported ").partition(": ")
                 print(f"  view {self.count}/{self.total}: {name} unsupported ({reason})",
                       file=self.terminal, flush=True)
+            elif line.startswith("  failed "):
+                self.count += 1
+                name, _, reason = line.removeprefix("  failed ").partition(": ")
+                print(f"  view {self.count}/{self.total}: {name} failed ({reason})",
+                      file=self.terminal, flush=True)
             elif line.startswith(("  note:", "  warning:")):
                 print(line, file=self.terminal, flush=True)
         return written

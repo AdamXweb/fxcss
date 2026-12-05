@@ -41,6 +41,10 @@ class MarionetteError(RuntimeError):
     pass
 
 
+class CaptureError(RuntimeError):
+    """A capture run ended without a view it should have, for a known reason."""
+
+
 class BrowserStartupError(MarionetteError):
     """Firefox opened its chrome window without an initial page document."""
 
@@ -1837,7 +1841,22 @@ return {x: win.mozInnerScreenX, y: win.mozInnerScreenY, dpr: win.devicePixelRati
         scale: win.devicePixelRatio / desktop, navbar: [nav.x, nav.y, nav.width, nav.height]};
 """
 
-OPEN_PANEL = """
+# The screen rectangle of the largest open panel, or null when none is open
+# with a real size: a panel that has closed reports 0,0,0,0.
+LARGEST_PANEL = """
+const largestPanel = doc => [...doc.querySelectorAll("panel, menupopup")]
+  .filter(p => p.state === "open")
+  .map(p => p.getOuterScreenRect())
+  .filter(r => r.width >= 1 && r.height >= 1)
+  .sort((a, b) => b.width * b.height - a.width * a.height)
+  .map(r => [r.x, r.y, r.width, r.height])[0] || null;
+"""
+
+PANEL_RECT = LARGEST_PANEL + """
+return largestPanel(Services.wm.getMostRecentWindow("navigator:browser").document);
+"""
+
+OPEN_PANEL = LARGEST_PANEL + """
 const done = arguments[arguments.length - 1];
 const which = arguments[0];
 const win = Services.wm.getMostRecentWindow("navigator:browser");
@@ -1858,19 +1877,16 @@ const doc = win.document;
   }
   // The search engine menu was opened by a pointer click before this ran.
   for (let i = 0; i < 30; i++) {
-    const open = [...doc.querySelectorAll("panel, menupopup")]
-      .filter(p => p.state === "open")
-      .map(p => [p, p.getOuterScreenRect()])
-      .filter(([p, r]) => r.width > 0 && r.height > 0)
-      .sort((a, b) => b[1].width * b[1].height - a[1].width * a[1].height);
-    if (open.length) {
+    if (largestPanel(doc)) {
       await sleep(700);
-      const r = open[0][0].getOuterScreenRect();
-      return done({rect: [r.x, r.y, r.width, r.height]});
+      // Read again now it has settled: a panel that closed meanwhile has no
+      // rectangle to capture, and the caller opens it again.
+      const rect = largestPanel(doc);
+      return done(rect ? {rect} : {closed: "the panel closed as soon as it opened"});
     }
     await sleep(200);
   }
-  done({error: "the panel did not open"});
+  done({closed: "the panel did not open"});
 })().catch(e => done({error: String(e)}));
 """
 
@@ -1946,6 +1962,40 @@ def _screen_grab(box):
     return ImageGrab.grab(bbox=(round(x), round(y), round(x + w), round(y + h))).convert("RGB")
 
 
+# The most a screen capture of the navigation bar may differ from Marionette's
+# own capture of it, as a mean over its pixels of 0-255, and still be Firefox.
+SCREEN_DIFFERENCE_LIMIT = 8
+
+
+def _screen_difference(m, apart_from=None):
+    """How far the screen is from showing this Firefox window, as a mean of 0-255.
+
+    Compares a screen capture of the navigation bar with Marionette's own
+    capture of it. `apart_from` is an open panel's screen rectangle: a panel is
+    on the screen but not in Marionette's capture, so where a theme draws one
+    over the navigation bar that part is left out of the comparison.
+    """
+    import io
+    from PIL import Image, ImageChops, ImageDraw
+    geometry = m.script(SCREEN_GEOMETRY)
+    dpr, scale = geometry["dpr"], geometry["scale"]
+    x, y, w, h = geometry["navbar"]
+    seen = _screen_grab(((geometry["x"] + x) * scale, (geometry["y"] + y) * scale,
+                         w * scale, h * scale))
+    own = Image.open(io.BytesIO(_capture_png(m))).convert("RGB").crop(
+        (round(x * dpr), round(y * dpr), round((x + w) * dpr), round((y + h) * dpr)))
+    if seen.size != own.size:
+        seen = seen.resize(own.size)
+    if apart_from:
+        px, py, pw, ph = apart_from
+        left, top = px - geometry["x"] - x, py - geometry["y"] - y
+        box = [round(edge * dpr) for edge in (left, top, left + pw, top + ph)]
+        for image in (seen, own):
+            ImageDraw.Draw(image).rectangle(box, fill="black")
+    histogram = ImageChops.difference(seen, own).convert("L").histogram()
+    return sum(i * n for i, n in enumerate(histogram)) / max(1, own.width * own.height)
+
+
 def _screen_capture_problem(m):
     """None when a screen capture shows this Firefox window, else the reason.
 
@@ -1957,24 +2007,15 @@ def _screen_capture_problem(m):
         from PIL import Image, ImageChops, ImageGrab  # noqa: F401
     except ImportError:
         return "screen capture needs Pillow"
-    import io
     m.async_script(ACTIVATE_WINDOW)
-    geometry = m.script(SCREEN_GEOMETRY)
-    dpr, scale = geometry["dpr"], geometry["scale"]
-    x, y, w, h = geometry["navbar"]
     try:
-        seen = _screen_grab(((geometry["x"] + x) * scale, (geometry["y"] + y) * scale,
-                             w * scale, h * scale))
+        mean = _screen_difference(m)
+    except MarionetteError:
+        raise
     except Exception as exc:
         print(f"  note: screen capture failed: {str(exc)[:120]}", flush=True)
         return "screen capture cannot see the Firefox window"
-    own = Image.open(io.BytesIO(_capture_png(m))).convert("RGB").crop(
-        (round(x * dpr), round(y * dpr), round((x + w) * dpr), round((y + h) * dpr)))
-    if seen.size != own.size:
-        seen = seen.resize(own.size)
-    histogram = ImageChops.difference(seen, own).convert("L").histogram()
-    mean = sum(i * n for i, n in enumerate(histogram)) / max(1, own.width * own.height)
-    if mean > 8:
+    if mean > SCREEN_DIFFERENCE_LIMIT:
         print(f"  note: the screen shows something other than Firefox there "
               f"(mean difference {mean:.1f})", flush=True)
         return "screen capture cannot see the Firefox window"
@@ -2001,23 +2042,54 @@ return Boolean(list && list.hasAttribute("open"));
 """
 
 
+# How many times a panel is opened before its view is given up on.
+PANEL_ATTEMPTS = 3
+
+
+class PanelLost(Exception):
+    """The panel was closed, or behind another window, when it was captured."""
+
+
+def _has_area(rect):
+    """True for an [x, y, width, height] with something in it to capture."""
+    return bool(rect) and len(rect) == 4 and rect[2] >= 1 and rect[3] >= 1
+
+
 def _panel_shot(m, outdir, name, which, tries=8):
     """Open a panel and capture its screen area once two captures agree.
 
     Returns an unsupported reason, or None once the view is captured or skipped.
+    A panel closes when another application comes to the front, and another
+    window can cover one that stays open. Either way the panel is opened again,
+    PANEL_ATTEMPTS times in all; after that PanelLost is raised.
     """
+    for attempt in range(1, PANEL_ATTEMPTS + 1):
+        try:
+            return _open_and_capture_panel(m, outdir, name, which, tries)
+        except PanelLost as exc:
+            if attempt == PANEL_ATTEMPTS:
+                raise
+            print(f"  note: {name}: {exc}; opening it again "
+                  f"(attempt {attempt + 1} of {PANEL_ATTEMPTS})", flush=True)
+
+
+def _open_and_capture_panel(m, outdir, name, which, tries):
+    """One attempt at _panel_shot; raises PanelLost if the panel is not there."""
     # Focus first: a panel open while focus is still arriving closes itself.
     m.async_script(ACTIVATE_WINDOW)
     try:
         if which == "search-menu" and not (_open_search_menu(m) or _open_search_menu(m)):
-            print(f"  note: the search engine menu did not open; skipping {name}", flush=True)
-            return None
+            raise PanelLost("the search engine menu did not open")
         result = m.async_script(OPEN_PANEL, [which]) or {}
         if result.get("skip"):
             return result["skip"]
+        if result.get("closed"):
+            raise PanelLost(result["closed"])
         if "rect" not in result:
             print(f"  note: {result.get('error', 'no panel')}; skipping {name}", flush=True)
             return None
+        if not _has_area(result["rect"]):
+            raise PanelLost("the panel had no size")
         geometry = m.script(SCREEN_GEOMETRY)
         scale, dpr = geometry["scale"], geometry["dpr"]
         x, y, w, h = result["rect"]
@@ -2033,6 +2105,14 @@ def _panel_shot(m, outdir, name, which, tries=8):
         else:
             print(f"  warning: {name} never settled after {tries} attempts; "
                   f"this view may compare as changed when nothing did", flush=True)
+        # Two captures agree just as well on what a closed panel leaves behind,
+        # so the panel has to be open still for the image to be of it.
+        if not _has_area(m.script(PANEL_RECT)):
+            raise PanelLost("the panel closed while it was being captured")
+        # Firefox goes on reporting a panel as open behind a window that has
+        # come in front of it, so ask the screen whether Firefox is showing.
+        if _screen_difference(m, apart_from=result["rect"]) > SCREEN_DIFFERENCE_LIMIT:
+            raise PanelLost("another window was in front of Firefox")
         # The same pixel density as Marionette's captures on every platform.
         size = (round(w * dpr), round(h * dpr))
         if abs(image.width - size[0]) > 1 or abs(image.height - size[1]) > 1:
@@ -2044,6 +2124,25 @@ def _panel_shot(m, outdir, name, which, tries=8):
     finally:
         m.script(CLOSE_PANELS)
         time.sleep(0.8)
+
+
+def _panel_view(m, outdir, name, which, coverage, screen_problem=None):
+    """Capture one panel view, or record why it is unsupported or failed.
+
+    A panel that cannot be captured fails its own view and the run carries on:
+    the other views are still worth having, and the run as a whole is rejected
+    for the missing one when it ends (see capture_views).
+    """
+    from . import capture
+    try:
+        reason = screen_problem or _panel_shot(m, outdir, name, which)
+    except PanelLost:
+        coverage["failed"][name] = capture.PANEL_LOST
+        print(f"  failed {name}: {capture.PANEL_LOST}", flush=True)
+        return
+    if reason:
+        coverage["unsupported"][name] = reason
+        print(f"  unsupported {name}: {reason}", flush=True)
 
 
 def _capture_surface_views(session, outdir, modes, coverage):
@@ -2116,11 +2215,7 @@ def _capture_surface_views(session, outdir, modes, coverage):
         if button:
             panels.insert(0, ("07-search-menu", "search-menu"))
         for key, which in panels:
-            name = f"{mode}-{key}"
-            reason = screen_problem or _panel_shot(m, outdir, name, which)
-            if reason:
-                coverage["unsupported"][name] = reason
-                print(f"  unsupported {name}: {reason}", flush=True)
+            _panel_view(m, outdir, f"{mode}-{key}", which, coverage, screen_problem)
         m.script(RESTORE_URLBAR)
         # Park the pointer low on the page, clear of every toolbar and panel.
         width, height = m.script(VIEWPORT_SIZE)
@@ -2169,6 +2264,9 @@ def capture_views(session: Session, outdir: Path, modes=("light", "dark"),
         capture.write_coverage(outdir, coverage["info"], expected,
                                coverage["unsupported"], coverage["failed"],
                                interrupted=interrupted)
+    if coverage["failed"]:
+        # Said in full here: the coverage check below only names the views.
+        raise CaptureError(capture.failure_summary(coverage["failed"]))
     capture.validate_coverage(outdir, expected)
     return info
 
