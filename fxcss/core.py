@@ -1506,19 +1506,57 @@ const sp = Services.scriptSecurityManager.getSystemPrincipal();
 Services.prefs.setBoolPref("privacy.userContext.enabled", true);
 const {ContextualIdentityService} = win;
 const ids = ContextualIdentityService.getPublicIdentities().slice(0, 3);
-for (const identity of ids) {
-  win.gBrowser.addTab(url, {triggeringPrincipal: sp, userContextId: identity.userContextId});
-}
-if (ids.length) {
-  win.gBrowser.selectedTab = win.gBrowser.tabs[win.gBrowser.tabs.length - 1];
-}
-return ids.map(i => i.userContextId);
+// History lists visits to this URL separately by identity, newest first.
+// Wait for each Places commit before the next container can start loading.
+const events = ["page-visited"];
+const observers = win.PlacesObservers;
+let recordsVisits = observers && Services.prefs.getBoolPref("places.history.enabled", true) &&
+  !win.document.documentElement.hasAttribute("privatebrowsingmode");
+return (async () => {
+  for (const {userContextId} of ids) {
+    const openTab = () => win.gBrowser.addTab(url, {triggeringPrincipal: sp, userContextId});
+    if (!recordsVisits) {
+      openTab();
+      continue;
+    }
+    let onVisit, timer;
+    try {
+      await new Promise(resolve => {
+        onVisit = visits => {
+          if (visits.some(v => v.url === url &&
+              (v.userContextId === undefined || v.userContextId === userContextId))) {
+            resolve();
+          }
+        };
+        observers.addListener(events, onVisit);
+        timer = win.setTimeout(() => {
+          // Some profiles suppress visits. Keep their container tabs usable.
+          recordsVisits = false;
+          resolve();
+        }, 8000);
+        openTab();
+      });
+    } finally {
+      win.clearTimeout(timer);
+      observers.removeListener(events, onVisit);
+    }
+  }
+  if (ids.length) {
+    win.gBrowser.selectedTab = win.gBrowser.tabs[win.gBrowser.tabs.length - 1];
+  }
+  return ids.map(i => i.userContextId);
+})();
 """
 
 OPEN_PRIVATE = """
 const win = Services.wm.getMostRecentWindow("navigator:browser");
-win.OpenBrowserWindow({private: true});
-return true;
+const opened = win.OpenBrowserWindow({private: true});
+const id = opened.browsingContext?.id;
+if (id == null) {
+  opened.close();
+  throw new Error("the private Firefox window has no browsing context ID");
+}
+return String(id);
 """
 
 # Whether the newest browser window is a private one that can take a page load.
@@ -1541,7 +1579,8 @@ try {
   state.document = (context && !context.isDiscarded &&
                     context.currentWindowGlobal?.documentURI?.spec) || null;
   state.loading = browser?.webProgress?.isLoadingDocument ?? null;
-  state.ready = !!(state.mode && state.connected && state.attached &&
+  state.ready = !!(win.browsingContext && String(win.browsingContext.id) === arguments[0] &&
+                   state.mode && state.connected && state.attached &&
                    state.document && state.document !== "about:blank" &&
                    state.loading === false);
 } catch (e) {
@@ -1564,19 +1603,17 @@ win.gBrowser.selectedBrowser.loadURI(Services.io.newURI(url), {
 return true;
 """
 
-# Private windows only, found by what they are rather than by being the newest
-# window: one that never became usable must not take the main window with it.
+# The original window may also be private when user.js requests permanent
+# private browsing. Only close the window created by OPEN_PRIVATE.
 CLOSE_PRIVATE_WINDOWS = """
-let closed = 0;
-for (const win of Services.wm.getEnumerator(null)) {
-  try {
-    if (win.docShell.QueryInterface(Ci.nsILoadContext).usePrivateBrowsing) {
-      win.close();
-      closed++;
-    }
-  } catch (e) {}
+for (const win of Services.wm.getEnumerator("navigator:browser")) {
+  const id = win.browsingContext?.id;
+  if (id != null && String(id) === arguments[0]) {
+    win.close();
+    return 1;
+  }
 }
-return closed;
+return 0;
 """
 
 # Seconds a new private window gets to show its first page, and then the
@@ -1585,19 +1622,19 @@ return closed;
 PRIVATE_WINDOW_TIMEOUT = 30
 
 
-def _wait_for_private_window(m, deadline):
+def _wait_for_private_window(m, deadline, window_id):
     """Poll until the newest window is a private one showing its first page.
 
     Returns the last state read; its `ready` is True unless the deadline passed.
     """
     while True:
-        state = m.script(PRIVATE_WINDOW_STATE) or {}
+        state = m.script(PRIVATE_WINDOW_STATE, [window_id]) or {}
         if state.get("ready") is True or time.monotonic() >= deadline:
             return state
         time.sleep(0.25)
 
 
-def _show_private_fixture(session, before, timeout=PRIVATE_WINDOW_TIMEOUT):
+def _show_private_fixture(session, before, window_id, timeout=PRIVATE_WINDOW_TIMEOUT):
     """Bring the private window that was just opened to a known local page.
 
     Returns None once it is ready for its screenshot, or the reason it is not.
@@ -1608,7 +1645,7 @@ def _show_private_fixture(session, before, timeout=PRIVATE_WINDOW_TIMEOUT):
     deadline = time.monotonic() + timeout
     switched = False
     while True:
-        state = _wait_for_private_window(m, deadline)
+        state = _wait_for_private_window(m, deadline, window_id)
         if state.get("ready") is not True:
             return f"private window was not ready in {timeout}s: {state}"
         if not switched:
@@ -1666,22 +1703,24 @@ def _capture_private_view(session, outdir, coverage, timeout=PRIVATE_WINDOW_TIME
     """
     name = "extra-08-private"
     m = session.m
+    original = Marionette._unwrap(m.command("WebDriver:GetWindowHandle"))
     before = set(m.command("WebDriver:GetWindowHandles"))
+    window_id = None
     try:
-        m.script(OPEN_PRIVATE)
-        problem = _show_private_fixture(session, before, timeout)
-    except MarionetteError as exc:
-        problem = f"private window could not be prepared: {str(exc)[:200]}"
-    if problem:
-        coverage["failed"][name] = problem
-        print(f"  note: {problem}; skipping that view", flush=True)
-    else:
-        _shot(m, outdir, name, layout=True)
-    m.script(CLOSE_PRIVATE_WINDOWS)
-    time.sleep(1.5)
-    remaining = m.command("WebDriver:GetWindowHandles")
-    if remaining:
-        m.command("WebDriver:SwitchToWindow", {"handle": remaining[0]})
+        try:
+            window_id = m.script(OPEN_PRIVATE)
+            problem = _show_private_fixture(session, before, window_id, timeout)
+        except MarionetteError as exc:
+            problem = f"private window could not be prepared: {str(exc)[:200]}"
+        if problem:
+            coverage["failed"][name] = problem
+            print(f"  note: {problem}; skipping that view", flush=True)
+        else:
+            _shot(m, outdir, name, layout=True)
+    finally:
+        m.script(CLOSE_PRIVATE_WINDOWS, [window_id])
+        time.sleep(1.5)
+        m.command("WebDriver:SwitchToWindow", {"handle": original})
 
 
 NAVIGATE = """
@@ -2426,8 +2465,8 @@ def capture_views(session: Session, outdir: Path, modes=("light", "dark"),
     for path in outdir.glob("*.png"):
         if path.stem in capture.expected_views() or capture.VARIANT.fullmatch(path.stem):
             path.unlink()
-    if (outdir / capture.LAYOUT).is_file():
-        (outdir / capture.LAYOUT).unlink()
+    for name in (capture.LAYOUT, capture.REPORT, "render-info.json"):
+        (outdir / name).unlink(missing_ok=True)
     coverage = {"info": {}, "unsupported": {}, "failed": {}}
     interrupted = False
     try:

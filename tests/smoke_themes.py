@@ -180,11 +180,25 @@ def check_automation_marks(theme, firefox):
         time.sleep(0.5)
         marks = automation_marks(session, 1, attempts=1)
         assert not marks[0]["marked"], marks
-        session.m.script(core.OPEN_PRIVATE)
+        window_and_selection = '''
+          return Array.from(Services.wm.getEnumerator("navigator:browser"), win => [
+            String(win.browsingContext.id), win.gBrowser.selectedBrowser.browsingContext.id,
+            win.gBrowser.tabs.length]);
+        '''
+        original = session.m.script(window_and_selection)
+        private_id = session.m.script(core.OPEN_PRIVATE)
+        assert private_id != original[0][0], (original, private_id)
         marks = automation_marks(session, 2)
         assert len(marks) == 2 and not any(m["marked"] for m in marks), marks
         assert all(m["image"] is not None and "repeating-linear-gradient" not in m["image"]
                    for m in marks), marks
+        assert session.m.script(core.CLOSE_PRIVATE_WINDOWS, [private_id]) == 1
+        for _ in range(50):
+            remaining = session.m.script(window_and_selection)
+            if remaining == original:
+                break
+            time.sleep(0.1)
+        assert remaining == original, (remaining, original)
 
 
 SCROLL_AND_RETURN = '''
