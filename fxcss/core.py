@@ -1714,6 +1714,13 @@ def _capture_private_view(session, outdir, coverage, timeout=PRIVATE_WINDOW_TIME
     finally:
         m.script(CLOSE_PRIVATE_WINDOWS, [window_id])
         time.sleep(1.5)
+        # Selecting or replacing fixture tabs through Firefox chrome can leave
+        # Marionette's current handle pointing to a tab that no longer exists.
+        remaining = m.command("WebDriver:GetWindowHandles")
+        if original not in remaining:
+            original = next((handle for handle in remaining if handle in before), None)
+        if original is None:
+            raise MarionetteError("the original Firefox window has no remaining handle")
         m.command("WebDriver:SwitchToWindow", {"handle": original})
 
 

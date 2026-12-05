@@ -78,6 +78,7 @@ class PrivateWindow:
                       core.FIXTURE_PAGES_STATE: "pages", core.OPEN_PRIVATE: "open",
                       core.CLOSE_PRIVATE_WINDOWS: "close", core.RESIZE: "resize"}
         self.handles = ["main"]
+        self.original = "main"
         self.events = []
         self.loaded = []
 
@@ -99,10 +100,12 @@ class PrivateWindow:
 
     def command(self, name, params=None):
         if name == "WebDriver:GetWindowHandle":
-            return "main"
+            return self.original
         if name == "WebDriver:GetWindowHandles":
             return list(self.handles)
         if name == "WebDriver:SwitchToWindow":
+            if params["handle"] not in self.handles:
+                raise core.MarionetteError("no such window")
             self.events.append("switch to " + params["handle"])
             return None
         raise AssertionError(f"unexpected command {name}")
@@ -244,6 +247,13 @@ class PrivateWindowCaptureTests(unittest.TestCase):
             self.capture(window, shot_error=OSError("disk full"))
         self.assertEqual(window.events[-2:], ["close", "switch to main"])
         self.assertEqual(window.handles, ["another", "main"])
+
+    def test_a_stale_current_handle_restores_a_surviving_fixture_tab(self):
+        window = PrivateWindow()
+        window.original = "discarded tab"
+        self.capture(window)
+        self.assertEqual(window.events[-2:], ["close", "switch to main"])
+        self.assertEqual(self.coverage["failed"], {})
 
     def test_a_window_that_cannot_be_closed_still_ends_the_run(self):
         # Carrying on with a second window open would photograph the wrong one.
