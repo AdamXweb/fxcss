@@ -96,11 +96,11 @@ README_PREF_RE = re.compile(
 CSS_PREF_RE = re.compile(r"""-moz-(?:bool-)?pref\(\s*["']([^"']+)["']""")
 
 
-def _read(path, limit):
+def _read(path, limit, encoding="utf-8"):
     try:
         if path.stat().st_size > limit:
             return ""
-        return path.read_text(encoding="utf-8", errors="replace")
+        return path.read_text(encoding=encoding, errors="replace")
     except OSError:
         return ""
 
@@ -111,7 +111,7 @@ def pref_names_in(path):
     The names come from a theme and are shown in a terminal, so anything
     unprintable in one is escaped rather than replayed.
     """
-    code = _strip_js_comments(_read(path, MAX_PREF_FILE_BYTES))
+    code = _strip_js_comments(_read(path, MAX_PREF_FILE_BYTES, encoding="utf-8-sig"))
     names = []
     for match in PREF_NAME_RE.finditer(code):
         name = _printable(match.group(2))

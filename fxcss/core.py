@@ -506,7 +506,7 @@ def build_profile(repo: Path, profile: Path, dark=False, native_menus=None,
     prefs = ""
     repo_userjs = repo / "configuration" / "user.js"
     if repo_userjs.exists():
-        prefs += repo_userjs.read_text(encoding="utf-8") + "\n"
+        prefs += repo_userjs.read_text(encoding="utf-8-sig") + "\n"
     if theme_prefs:
         # Ahead of the harness's own prefs, like configuration/user.js: where
         # the two disagree the later line wins, so a theme cannot move the
