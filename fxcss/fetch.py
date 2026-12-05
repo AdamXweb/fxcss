@@ -91,9 +91,29 @@ VARIANT_DIRS = list(_OPTION_DIRS)
 
 # "- `-c` Left hand side tab close button" and similar list items. Inside
 # backticks the flag keeps its argument: "- `-t <name>` Colour theme".
+#
+# The bullet needs a space after it, as Markdown requires. Without one, the
+# first dash of a CSS custom property in a README's code sample was read as
+# the bullet, and "--toolbar-bgcolor: rgb(36,44,59);" was listed as a flag.
 FLAG_LINE = re.compile(
-    r"^\s*[-*+]\s*`?((?<=`)-{1,2}[\w-]+(?:[\s=][^`]*[^`\s])?(?=`)|-{1,2}[\w-]+)`?"
+    r"^\s*[-*+]\s+`?((?<=`)-{1,2}[\w-]+(?:[\s=][^`]*[^`\s])?(?=`)|-{1,2}[\w-]+)`?"
     r"\s*[—:-]?\s+(.{4,120}?)\s*$")
+
+
+def flag_entries(readme_text):
+    """The install flags a README documents, in order: [{flag, text}].
+
+    A README that documents its script once per platform repeats the same
+    line; one row says it.
+    """
+    found = []
+    for line in readme_text.splitlines():
+        match = FLAG_LINE.match(line)
+        if match:
+            entry = {"flag": match.group(1), "text": match.group(2)}
+            if entry not in found:
+                found.append(entry)
+    return found
 
 
 def parse_repo_spec(spec: str):
@@ -855,10 +875,7 @@ def describe(repo_root: Path, theme_root: Path, plan=None):
         path = repo_root / readme
         if not path.is_file():
             continue
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            match = FLAG_LINE.match(line)
-            if match:
-                flags.append({"flag": match.group(1), "text": match.group(2)})
+        flags = flag_entries(path.read_text(encoding="utf-8", errors="replace"))
         break
 
     sheets = list(theme_root.rglob("*.css")) if theme_root else []

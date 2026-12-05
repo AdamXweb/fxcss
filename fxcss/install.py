@@ -452,16 +452,39 @@ def user_js_body(theme_root, pref_files=None, repo_root=None):
     body = STYLESHEET_PREF
     shipped = Path(theme_root) / "configuration" / "user.js"
     if shipped.is_file():
-        body += "\n\n" + shipped.read_text(encoding="utf-8",
+        body += "\n\n" + shipped.read_text(encoding="utf-8-sig",
                                            errors="replace").rstrip("\n")
     for relative in pref_files or []:
         path = safe_theme_path(repo_root or theme_root, relative)
         if path is None or not path.is_file():
             continue
-        text = path.read_text(encoding="utf-8", errors="replace").rstrip("\n")
-        body += f"\n\n/* fxcss: from the theme's {_printable(str(relative))} */\n{text}"
+        body += "\n\n" + _pref_file_fragment(path, relative)
     # Sanitised here too, so the manifest records the block as written.
     return sanitize_block_body(body)
+
+
+def chosen_prefs_text(repo_root, pref_files):
+    """The shipped preference files a person chose, as one user.js fragment.
+
+    For a throwaway profile (`fxcss try --prefs`), where nothing has to be
+    read back or removed later: each file as shipped, under a comment naming
+    it. A path that strays outside the repository, or is not a file, is left
+    out, as `user_js_body` leaves it out of an installation.
+    """
+    parts = []
+    for relative in pref_files or []:
+        path = safe_theme_path(repo_root, relative)
+        if path is None or not path.is_file():
+            continue
+        parts.append(_pref_file_fragment(path, relative) + "\n")
+    return "\n".join(parts)
+
+
+def _pref_file_fragment(path, relative):
+    # A directory name ending in "*" must not close the comment early.
+    label = _printable(str(relative)).replace("*/", "* /")
+    text = path.read_text(encoding="utf-8-sig", errors="replace").rstrip("\n")
+    return f"/* fxcss: from the theme's {label} */\n{text}"
 
 
 def safe_theme_path(theme_root, relative):
@@ -480,8 +503,10 @@ def safe_theme_path(theme_root, relative):
 
 # Whitespace (a newline included) may sit between the function name and its
 # parenthesis; Firefox reads `user_pref ("x", 1);` as readily as the usual form.
+# Default-branch and AutoConfig directives do not set user preferences in
+# a profile's user.js. Only advertise the declarations Firefox reads there.
 PREF_NAME_RE = re.compile(
-    r"""\b(?:user_pref|pref|sticky_pref|lockPref)\s*\(\s*(["'])(.+?)\1""")
+    r"""(?:^|(?<=;))\s*user_pref\s*\(\s*(["'])(.+?)\1""", re.M)
 
 
 def theme_pref_names(theme_root):
@@ -494,7 +519,7 @@ def theme_pref_names(theme_root):
     shipped = Path(theme_root) / "configuration" / "user.js"
     if not shipped.is_file():
         return []
-    code = _strip_js_comments(shipped.read_text(encoding="utf-8",
+    code = _strip_js_comments(shipped.read_text(encoding="utf-8-sig",
                                                 errors="replace"))
     names = []
     for match in PREF_NAME_RE.finditer(code):

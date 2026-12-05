@@ -496,6 +496,25 @@ class FlagLineTests(unittest.TestCase):
         from fxcss.fetch import FLAG_LINE
         self.assertIsNone(FLAG_LINE.match("- just a sentence about things"))
 
+    def test_css_custom_properties_in_a_code_sample_do_not_parse(self):
+        # The first dash of "--name" used to be taken for the list bullet.
+        from fxcss.fetch import FLAG_LINE
+        for line in ("  --toolbar-bgcolor: rgb(36,44,59) !important;",
+                     "--tf-font-size: 14px; /* Font size of config */",
+                     "    --uc-menu-bkgnd: var(--toolbar-bgcolor);",
+                     "--- | --- | ---",
+                     "-ProfilePath 'path' sets the profile"):
+            self.assertIsNone(FLAG_LINE.match(line), line)
+
+    def test_a_flag_documented_twice_is_listed_once(self):
+        from fxcss.fetch import flag_entries
+        readme = ("## Linux\n- `-s` Silent install\n- `-p <path>` Profile folder\n"
+                  "## macOS\n- `-s` Silent install\n- `-p <path>` Profile folder\n"
+                  ":root {\n  --accent: #ea4335 !important;\n}\n")
+        self.assertEqual(flag_entries(readme), [
+            {"flag": "-s", "text": "Silent install"},
+            {"flag": "-p <path>", "text": "Profile folder"}])
+
 
 class SlugifyTests(unittest.TestCase):
     def test_url_slugs(self):
@@ -579,6 +598,38 @@ class AuditExitStatusTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("--toolbarbutton-hover-background", self.stdout)
         self.assertIn("chrome/toolbar.css:3", self.stdout)
+
+
+class HarnessMarksTests(unittest.TestCase):
+    def test_harness_setup_takes_firefoxs_remote_control_marking_off(self):
+        # A stylesheet cannot beat the hatch Firefox paints across the address
+        # bar without also beating the theme, so the attribute it keys on goes.
+        from unittest.mock import Mock
+        from fxcss import core
+        session = core.Session.__new__(core.Session)
+        session.m = Mock()
+        session.apply_harness_css()
+        scripts = [call.args[0] for call in session.m.script.call_args_list]
+        self.assertEqual(scripts, [core.CLEAR_AUTOMATION_CUE, core.LOAD_HARNESS_SHEET])
+        self.assertIn('removeAttribute("remotecontrol")', core.CLEAR_AUTOMATION_CUE)
+        self.assertIn("MutationObserver", core.CLEAR_AUTOMATION_CUE)
+        self.assertIn("browser-window-before-show", core.CLEAR_AUTOMATION_CUE)
+
+
+class TransientScrollbarTests(unittest.TestCase):
+    def test_every_profile_ends_the_overlay_scrollbar_fade_at_once(self):
+        # Windows keeps an overlay scrollbar up for 2.5 s after its content
+        # changes, longer than a capture's two-matching-frames wait, so the
+        # same view was saved with it in one run and without it in the next.
+        from fxcss import core
+        with tempfile.TemporaryDirectory() as td:
+            theme = Path(td) / "theme"
+            (theme / "chrome").mkdir(parents=True)
+            (theme / "chrome" / "userChrome.css").write_text("#nav-bar { }\n", encoding="utf-8")
+            core.build_profile(theme, Path(td) / "profile")
+            prefs = (Path(td) / "profile" / "user.js").read_text(encoding="utf-8")
+        self.assertIn('user_pref("ui.scrollbarFadeBeginDelay", 0);', prefs)
+        self.assertIn('user_pref("ui.scrollbarFadeDuration", 0);', prefs)
 
 
 class SessionCleanupTests(unittest.TestCase):

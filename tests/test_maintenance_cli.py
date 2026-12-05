@@ -12,6 +12,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import tempfile
 import unittest
 from pathlib import Path
@@ -117,7 +118,7 @@ class FlatThemeLifecycleTests(unittest.TestCase):
         for explicit in (False, True):
             with self.subTest(explicit=explicit), tempfile.TemporaryDirectory() as td:
                 root = Path(td)
-                relative = "config/user.js" if explicit else "configuration/user.js"
+                relative = "theme-settings.js" if explicit else "configuration/user.js"
                 repo = _write(root / "repo", {
                     "chrome/userChrome.css": "#nav-bar {}\n",
                     relative: 'user_pref("theme.setting", 1);\n',
@@ -424,6 +425,274 @@ class ChecklistTests(unittest.TestCase):
             self.assertEqual(checklist.build(repo, repo), [])
             self.assertEqual(checklist.render([]), [])
             self.assertTrue(checklist.complete([]))
+
+
+class TryPrefsTests(unittest.TestCase):
+    """`try --prefs` sets a shipped preference file in the throwaway profile.
+
+    A theme that switches its rules on from its own root user.js used to
+    preview as stock Firefox, while the setup checklist `try` printed
+    suggested a --prefs option only `install` had.
+    """
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        many = "".join(f'user_pref("root.pref.{n}", true);\n' for n in range(8))
+        self.theme = _write(Path(self.temp.name) / "theme", {
+            "chrome/userChrome.css": '@media -moz-pref("root.pref.0") { #nav-bar { } }\n',
+            "configuration/user.js": 'user_pref("configured.one", 1);\n',
+            "user.js": many,
+        })
+
+    def run_try(self, *argv, launch=False):
+        from fxcss import core
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(os.environ, {"NO_COLOR": "1", "COLUMNS": "100"}))
+            stack.enter_context(contextlib.redirect_stdout(out))
+            stack.enter_context(contextlib.redirect_stderr(err))
+            session = None
+            if launch:
+                stack.enter_context(mock.patch.object(cli, "choose_firefox", return_value="fake"))
+                stack.enter_context(mock.patch.object(cli, "_apply_toolbar"))
+                stack.enter_context(mock.patch.object(core, "capture_views"))
+                session = stack.enter_context(mock.patch.object(core, "Session"))
+                session.return_value.__enter__.return_value = session.return_value
+                session.return_value.info.return_value = {"version": "161.0"}
+                argv += ("--shot", str(Path(self.temp.name) / "shots"))
+            code = cli.main(["try", str(self.theme), *argv])
+        return code, " ".join(out.getvalue().split()), err.getvalue(), session
+
+    def test_the_chosen_file_reaches_the_throwaway_profile(self):
+        code, out, _, session = self.run_try("--prefs", "user.js", launch=True)
+        self.assertEqual(code, 0)
+        prefs = session.call_args.kwargs["theme_prefs"]
+        self.assertIn("/* fxcss: from the theme's user.js */", prefs)
+        for number in range(8):
+            self.assertIn(f'user_pref("root.pref.{number}", true);', prefs)
+        self.assertNotIn("Not set:", out)
+
+    def test_utf8_boms_are_removed_from_both_theme_preference_files(self):
+        from fxcss import core
+
+        automatic = 'user_pref("automatic.bom", true);'
+        explicit = 'user_pref("explicit.bom", true);'
+        for relative, declaration in (("configuration/user.js", automatic), ("user.js", explicit)):
+            (self.theme / relative).write_text(declaration + "\n", encoding="utf-8-sig")
+        code, out, err, session = self.run_try("--prefs", "user.js", launch=True)
+        self.assertEqual(code, 0, err)
+        self.assertIn("automatic.bom", out)
+        self.assertIn("explicit.bom", out)
+        prefs = session.call_args.kwargs["theme_prefs"]
+        profile = Path(self.temp.name) / "profile"
+        core.build_profile(self.theme, profile, theme_prefs=prefs)
+        installed = install.user_js_body(self.theme, pref_files=["user.js"])
+        for text in ((profile / "user.js").read_text(encoding="utf-8"), installed):
+            self.assertNotIn("\ufeff", text)
+            self.assertIn(automatic, text)
+            self.assertIn(explicit, text)
+        self.assertEqual(install.theme_pref_names(self.theme), ["automatic.bom"])
+
+    @unittest.skipIf(os.name == "nt", "Windows forbids '*' in directory names")
+    def test_preference_filename_cannot_end_the_generated_comment(self):
+        relative = "odd*/prefs.js"
+        declaration = 'user_pref("explicit.odd", true);'
+        _write(self.theme, {relative: declaration})
+        code, _, err, session = self.run_try("--prefs", relative, launch=True)
+        self.assertEqual(code, 0, err)
+        prefs = session.call_args.kwargs["theme_prefs"]
+        installed = install.user_js_body(self.theme, pref_files=[relative])
+        for text in (prefs, installed):
+            self.assertEqual(text.count("*/"), 1)
+            self.assertTrue(text.rstrip("\n").endswith(f"*/\n{declaration}"))
+
+    def test_an_unset_file_is_named_once_firefox_is_up(self):
+        code, out, _, session = self.run_try(launch=True)
+        self.assertEqual(code, 0)
+        self.assertFalse(session.call_args.kwargs["theme_prefs"])
+        self.assertIn("Not set: user.js (8 prefs). If the theme looks unfinished, "
+                      "add --prefs user.js", out)
+
+    def test_the_hint_names_only_files_a_profile_would_read(self):
+        _write(self.theme, {
+            # An autoconfig loader's defaults aren't profile preferences.
+            "loader/defaults/pref/config-prefs.js": 'pref("general.config.obscure_value", 0);\n',
+            "prefs/required.js": 'user_pref("needed.one", 1);\n',
+        })
+        items = cli._checklist_items(self.theme, self.theme, None, [])
+        self.assertEqual(sorted(i["pref_file"] for i in items if i.get("pref_file")),
+                         ["configuration/user.js", "prefs/required.js", "user.js"])
+        self.assertEqual(cli._unset_prefs_hint(items),
+                         "Not set: the 2 preference files the theme ships. If it looks "
+                         "unfinished, add the ones it needs, such as --prefs user.js")
+        code, _, err, _ = self.run_try("--info", "--prefs", "loader/defaults/pref/config-prefs.js")
+        self.assertEqual(code, 2)
+        self.assertIn("user_pref(...)", err)
+        # Choosing any file is a choice made: no reminder about the rest.
+        code, out, _, _ = self.run_try("--prefs", "prefs/required.js", launch=True)
+        self.assertEqual(code, 0)
+        self.assertNotIn("Not set:", out)
+
+    def test_the_checklist_is_worded_for_a_test_drive(self):
+        code, out, _, _ = self.run_try("--info")
+        self.assertEqual(code, 0)
+        self.assertIn("not applied; `--prefs user.js` sets them in the throwaway profile", out)
+        self.assertNotIn("managed block", out)
+        code, out, _, _ = self.run_try("--info", "--prefs", "user.js")
+        self.assertEqual(code, 0)
+        self.assertIn("8 prefs in user.js in the throwaway profile", out)
+        self.assertIn("1 pref in configuration/user.js in the throwaway profile", out)
+        # Nothing of the person's is written, so the names stay a summary.
+        self.assertIn("root.pref.4", out)
+        self.assertNotIn("root.pref.5", out)
+        self.assertNotIn("not applied", out)
+
+    def test_install_keeps_its_own_wording_and_names_every_pref(self):
+        items = checklist.build(self.theme, self.theme, applied_pref_files=["user.js"])
+        chosen = [i for i in items if i.get("pref_file") == "user.js"][0]
+        self.assertEqual(chosen["note"], "fxcss writes these into its own block of user.js")
+        with mock.patch.dict(os.environ, {"NO_COLOR": "1", "COLUMNS": "100"}):
+            rendered = " ".join(" ".join(checklist.render(items)).split())
+        self.assertIn("in fxcss's own block", rendered)
+        self.assertIn("root.pref.7", rendered)
+        unchosen = [i for i in checklist.build(self.theme, self.theme)
+                    if i.get("pref_file") == "user.js"][0]
+        self.assertIn("adds them to the managed block", unchosen["note"])
+
+    def test_a_file_the_theme_does_not_ship_is_refused(self):
+        code, _, err, _ = self.run_try("--info", "--prefs", "nope.js")
+        self.assertEqual(code, 2)
+        self.assertIn("no preference file at nope.js; the theme ships: "
+                      "configuration/user.js, user.js", err)
+
+    def test_harness_prefs_come_after_the_themes(self):
+        # Where two lines set one pref the later wins: a theme must not be
+        # able to move the Marionette port the session connects on.
+        from fxcss import core
+        profile = Path(self.temp.name) / "profile"
+        core.build_profile(self.theme, profile, port=4242, theme_prefs=(
+            'user_pref("marionette.port", 1);\nuser_pref("root.pref.0", true);'))
+        written = (profile / "user.js").read_text(encoding="utf-8")
+        self.assertLess(written.index('user_pref("configured.one", 1);'),
+                        written.index('user_pref("root.pref.0", true);'))
+        self.assertLess(written.index('user_pref("root.pref.0", true);\n'),
+                        written.index('user_pref("marionette.port", 4242);'))
+        self.assertLess(written.index('user_pref("marionette.port", 1);'),
+                        written.index('user_pref("marionette.port", 4242);'))
+
+    def test_only_files_inside_the_repository_are_read(self):
+        outside = Path(self.temp.name) / "outside.js"
+        outside.write_text('user_pref("outside.one", 1);\n', encoding="utf-8")
+        text = install.chosen_prefs_text(self.theme, ["../outside.js", "missing.js", "user.js"])
+        self.assertNotIn("outside.one", text)
+        self.assertEqual(text.count("/* fxcss: from the theme's"), 1)
+        self.assertEqual(install.chosen_prefs_text(self.theme, []), "")
+
+    def test_flat_layout_reports_only_its_own_configuration_as_automatic(self):
+        root = Path(self.temp.name) / "flat"
+        _write(root, {
+            "Night/userChrome.css": ":root {}",
+            "Night/configuration/user.js": 'user_pref("night.test", true);',
+            "Day/userChrome.css": ":root {}",
+            "Day/configuration/user.js": 'user_pref("day.test", true);',
+        })
+        code, out, err = run_cli("try", str(root), "--subpath", "Night", "--info")
+        self.assertEqual(code, 0, err)
+        self.assertIn("1 pref in Night/configuration/user.js  in the throwaway profile", out)
+        self.assertIn("--prefs Day/configuration/user.js", out)
+        self.assertNotIn("--prefs Night/configuration/user.js", out)
+
+    def test_spaced_hint_selects_the_file_and_lists_only_profile_prefs(self):
+        (self.theme / "user.js").unlink()
+        relative = "Dark Mode/user.js"
+        _write(self.theme, {relative: 'pref("theme.default", true);\n'
+                                      'user_pref("theme.chosen", true);\n'})
+        items = cli._checklist_items(self.theme, self.theme, None, [])
+        hint = cli._unset_prefs_hint(items)
+        option = hint.split("add ", 1)[1]
+        self.assertIn(option, " ".join(checklist.render(items)))
+        code, out, err, _ = self.run_try("--info", *shlex.split(option))
+        self.assertEqual(code, 0, err)
+        self.assertIn("1 pref in Dark Mode/user.js in the throwaway profile", out)
+        self.assertNotIn("theme.default", out)
+
+    def test_capture_session_inherits_selected_sheets_and_prefs(self):
+        from fxcss import core
+        _write(self.theme, {"custom/first.css": ":root {}", "custom/last.css": ":root {}"})
+        chosen = [self.theme / "custom" / name for name in ("first.css", "last.css")]
+        prefs = 'user_pref("theme.test", true);'
+        first = core.Session(self.theme, "unused", theme_prefs=prefs, theme_sheets=chosen)
+        self.addCleanup(first.__exit__)
+        child = first.capture_session(extra_prefs='user_pref("test.view", 1);')
+        self.addCleanup(child.__exit__)
+        for session in (first, child):
+            entry = (session.profile / "chrome/userChrome.css").read_text(encoding="utf-8")
+            first_uri, last_uri = (sheet.resolve().as_uri() for sheet in chosen)
+            self.assertLess(entry.index(first_uri), entry.index(last_uri))
+            self.assertIn(prefs, (session.profile / "user.js").read_text(encoding="utf-8"))
+        self.assertNotEqual(first.profile, child.profile)
+        self.assertIn("test.view", (child.profile / "user.js").read_text(encoding="utf-8"))
+        self.assertNotIn("test.view", (first.profile / "user.js").read_text(encoding="utf-8"))
+
+
+class TryKeepTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.keep = Path(temp.name) / "download"
+        download = mock.patch.object(fetch, "download", side_effect=self.download)
+        self.fetch = download.start()
+        self.addCleanup(download.stop)
+
+    @staticmethod
+    def download(owner, name, ref, into, host):
+        return _write(into / "theme-main", {"chrome/userChrome.css": ":root {}"})
+
+    def run_keep(self, *extra):
+        return run_cli("try", "example/theme", "--ref", "main", "--info",
+                       "--keep", str(self.keep), *extra)
+
+    def test_occupied_destination_is_refused_before_downloading(self):
+        _write(self.keep, {"my-edits.css": "keep this"})
+        code, _, err = self.run_keep()
+        self.assertEqual(code, 2)
+        self.assertIn("already exists", err)
+        self.assertEqual((self.keep / "my-edits.css").read_text(), "keep this")
+        self.fetch.assert_not_called()
+
+    def test_shot_cannot_create_the_keep_destination(self):
+        for shot in (self.keep, self.keep / "shots"):
+            with self.subTest(shot=shot):
+                code, _, err = run_cli("try", "example/theme", "--ref", "main",
+                                       "--keep", str(self.keep), "--shot", str(shot))
+                self.assertEqual(code, 2)
+                self.assertIn("--shot must be outside", err)
+                self.assertFalse(self.keep.exists())
+        self.fetch.assert_not_called()
+
+    def test_only_a_successful_try_keeps_the_download(self):
+        code, _, err = self.run_keep("--prefs", "missing.js")
+        self.assertEqual(code, 2, err)
+        self.assertFalse(self.keep.exists())
+        self.assertEqual(self.run_keep()[0], 0)
+        self.assertTrue((self.keep / "theme-main/chrome/userChrome.css").is_file())
+
+    def test_directory_created_during_download_is_preserved_even_if_empty(self):
+        def race(*args, **kwargs):
+            self.keep.mkdir()
+            return self.download(*args, **kwargs)
+        self.fetch.side_effect = race
+        code, _, err = self.run_keep()
+        self.assertEqual(code, 2, err)
+        self.assertEqual(list(self.keep.iterdir()), [])
+
+    def test_copy_failure_leaves_no_partial_destination(self):
+        with mock.patch("shutil.copytree", side_effect=OSError("disk full")):
+            code, _, err = self.run_keep()
+        self.assertEqual(code, 2)
+        self.assertIn("disk full", err)
+        self.assertEqual(list(self.keep.parent.iterdir()), [])
 
 
 class InitLayoutTests(unittest.TestCase):

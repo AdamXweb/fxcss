@@ -17,16 +17,18 @@ three states, each with its evidence:
 
 Nothing here is applied. Preference files outside ``configuration/user.js``
 are listed with their pref names so a person can choose them with
-``--prefs``; README prose and CSS ``-moz-pref`` toggles are only reported.
+``--prefs`` (on ``install``, or on ``try`` for the throwaway profile); README
+prose and CSS ``-moz-pref`` toggles are only reported.
 That is deliberate: a crawler that applies every pref-like string it finds
 would set things nobody asked for, and a copy operation that calls itself
 "configured" would be a lie a person acts on.
 """
 
 import re
+import shlex
 from pathlib import Path
 
-from .install import PREF_NAME_RE, _printable, _strip_js_comments
+from .install import PREF_NAME_RE, _printable, _strip_js_comments, safe_theme_path
 from .style import plural as _pl
 
 MAX_README_BYTES = 512 * 1024
@@ -94,11 +96,11 @@ README_PREF_RE = re.compile(
 CSS_PREF_RE = re.compile(r"""-moz-(?:bool-)?pref\(\s*["']([^"']+)["']""")
 
 
-def _read(path, limit):
+def _read(path, limit, encoding="utf-8"):
     try:
         if path.stat().st_size > limit:
             return ""
-        return path.read_text(encoding="utf-8", errors="replace")
+        return path.read_text(encoding=encoding, errors="replace")
     except OSError:
         return ""
 
@@ -109,13 +111,26 @@ def pref_names_in(path):
     The names come from a theme and are shown in a terminal, so anything
     unprintable in one is escaped rather than replayed.
     """
-    code = _strip_js_comments(_read(path, MAX_PREF_FILE_BYTES))
+    code = _strip_js_comments(_read(path, MAX_PREF_FILE_BYTES, encoding="utf-8-sig"))
     names = []
     for match in PREF_NAME_RE.finditer(code):
         name = _printable(match.group(2))
         if name not in names:
             names.append(name)
     return names
+
+
+def prefs_option(relative):
+    """A copyable --prefs argument for a path shown in the terminal."""
+    path = _printable(relative)
+    # Ordinary spaced paths can use double quotes in POSIX shells,
+    # PowerShell and cmd.exe alike.
+    if " " in path and re.fullmatch(r"[\w .()/\-]+", path):
+        argument = f'"{path}"'
+    else:
+        argument = shlex.quote(path)
+    separator = "=" if path.startswith("-") else " "
+    return f"--prefs{separator}{argument}"
 
 
 def _walk(root, limit=20000):
@@ -132,7 +147,7 @@ def _walk(root, limit=20000):
             yield path, "/".join(parts)
 
 
-def pref_files(repo_root, theme_root=None):
+def pref_files(repo_root, theme_root=None, include=(), source_root=None):
     """Shipped preference files, each with its names and a state guess.
 
     ``configuration/user.js`` under the theme root is what fxcss applies and
@@ -142,18 +157,26 @@ def pref_files(repo_root, theme_root=None):
     """
     repo_root = Path(repo_root)
     theme_root = Path(theme_root) if theme_root else repo_root
-    applied = (theme_root / "configuration" / "user.js")
+    auto_pref = Path("configuration") / "user.js"
+    applied = None
+    if (theme_root / auto_pref).is_file():
+        applied = ((source_root or theme_root) / auto_pref).resolve()
     found = []
-    for path, relative in _walk(repo_root):
-        lowered = relative.lower()
-        if not (PREF_FILE_RE.search(relative) or PREF_DIRS_RE.search(relative)):
-            continue
-        if path.suffix.lower() not in (".js", ".example") and not lowered.endswith(".js.example"):
+    candidates = {relative: path for path, relative in _walk(repo_root)
+                  if PREF_FILE_RE.search(relative) or PREF_DIRS_RE.search(relative)}
+    # A filename convention helps discovery. A person who names the file
+    # explicitly can select any shipped profile preference file.
+    for relative in include:
+        path = safe_theme_path(repo_root, relative)
+        if path is not None and path.is_file() and not path.is_symlink():
+            candidates[relative] = path
+    for relative, path in sorted(candidates.items()):
+        if path.suffix.lower() != ".js" and not relative.lower().endswith(".js.example"):
             continue
         names = pref_names_in(path)
         if not names:
             continue
-        if applied.is_file() and path.resolve() == applied.resolve():
+        if path.resolve() == applied:
             state = "applied"
         elif REQUIRED_WORD_RE.search(relative):
             state = "required"
@@ -178,11 +201,15 @@ def _sentences(text):
     return re.split(r"(?<=[.!?\n])\s+", text)
 
 
-def build(repo_root, theme_root=None, plan=None, applied_pref_files=()):
+def build(repo_root, theme_root=None, plan=None, applied_pref_files=(),
+          throwaway=False):
     """The checklist: [{item, state, evidence, note}], required first.
 
     `applied_pref_files` are repository-relative preference files the
-    person chose with --prefs; those are reported as applied.
+    person chose with --prefs; those are reported as applied. `throwaway`
+    words the preference rows for a test drive, where prefs go into a
+    profile that is deleted afterwards rather than into a block of the
+    person's own user.js.
     """
     repo_root = Path(repo_root)
     theme_root = Path(theme_root) if theme_root else repo_root
@@ -191,7 +218,11 @@ def build(repo_root, theme_root=None, plan=None, applied_pref_files=()):
 
     readme = readme_text(repo_root)
     sentences = _sentences(readme) if readme else []
-    for entry in pref_files(repo_root, theme_root):
+    # Materialized layouts copy configuration/ from the selected edition.
+    # Compare repository paths so that the source and its copy count once.
+    edition = (plan or {}).get("selected")
+    source_root = repo_root / (edition.get("subpath") or "") if edition else theme_root
+    for entry in pref_files(repo_root, theme_root, include=applied, source_root=source_root):
         state = entry["state"]
         if entry["path"] in applied or state == "applied":
             state = "applied"
@@ -206,16 +237,24 @@ def build(repo_root, theme_root=None, plan=None, applied_pref_files=()):
                 state = "optional"
         # What fxcss is about to write into user.js is named in full: five
         # names and an ellipsis would let the sixth change a profile unseen.
-        shown = entry["names"] if state == "applied" else entry["names"][:5]
+        # A throwaway profile has nothing to protect, so its list stays short.
+        in_full = state == "applied" and not throwaway
+        shown = entry["names"] if in_full else entry["names"][:5]
         preview = ", ".join(shown) + (" …" if len(shown) < entry["count"] else "")
         items.append({
             "item": f"preferences in {_printable(entry['path'])} ({_pl(entry['count'], 'pref')}: {preview})",
             "state": state,
             "evidence": entry["path"],
-            "note": ("fxcss writes these into its own block of user.js" if state == "applied" else
-                     f"not applied; `--prefs {_printable(entry['path'])}` adds them to the managed block"),
+            "note": (("set in the throwaway profile" if throwaway else
+                      "fxcss writes these into its own block of user.js")
+                     if state == "applied" else
+                     f"not applied; `{prefs_option(entry['path'])}` "
+                     + ("sets them in the throwaway profile" if throwaway else
+                        "adds them to the managed block")),
             "pref_file": entry["path"],
             "names": entry["names"],
+            "where": "in the throwaway profile" if throwaway else "in fxcss's own block",
+            "in_full": in_full,
         })
 
     loaders, ext_configs, fonts = [], [], []
@@ -330,15 +369,15 @@ def render(items, indent="  "):
         note = item.get("note")
         if names and item["state"] == "applied":
             # Said once, beside the row, rather than as a line of its own.
-            text += "  " + style.muted("in fxcss's own block")
+            text += "  " + style.muted(item.get("where") or "in fxcss's own block")
             note = None
         wrapped = style.wrap(text, indent=text_indent) if style._visible(text) == text else [text]
         lines.append(head + wrapped[0].lstrip())
         lines.extend(wrapped[1:])
         if names:
-            # Every pref fxcss will write is named; files it only reports
-            # are summarised.
-            listed = names if item["state"] == "applied" else names[:5]
+            # Every pref fxcss will write into a person's profile is named;
+            # files it only reports, or sets for a test drive, are summarised.
+            listed = names if item.get("in_full", item["state"] == "applied") else names[:5]
             shown = f" {style.DOT} ".join(listed)
             if len(names) > len(listed):
                 shown += f" {style.DOT} {style.ELLIPSIS} and {len(names) - len(listed)} more"
