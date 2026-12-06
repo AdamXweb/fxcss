@@ -406,6 +406,9 @@ The install is what a theme's install script does, done carefully:
   plus the layout selected, the preference files applied and each optional
   sheet's path in the repository.
 
+If Firefox skips a setting in a shipped preference file, [`fxcss lint`](#fxcss-lint)
+can show you where a missing semicolon belongs.
+
 When several options have the same name, select their repository paths, for
 example `--with custom/tabs.css,optional/tabs.css`. Each retains its identity
 through upgrades. Options loaded after the base get separate dependency trees
@@ -796,6 +799,33 @@ Click it and your terminal prints everything you need:
 That last section is the useful part: not just what the element is, but which of
 your files already style it, with line numbers. Keep clicking to pick more; Esc
 in the browser or Ctrl-C in the terminal stops.
+
+### fxcss lint
+
+Run `fxcss lint` in a theme repository to find missing semicolons in its
+Firefox preference files. You can also name a file directly, including one
+with a custom name or a path containing spaces.
+
+```sh
+fxcss lint
+fxcss lint "Dark Mode/user.js"
+```
+
+Each finding includes a local file link and a source preview. The caret
+marks where to insert the semicolon, even if a comment follows the setting.
+
+```text
+Dark Mode/user.js:7:30: missing semicolon after user_pref
+  file:///themes/Dark%20Mode/user.js
+  7 | user_pref("theme.nord", true) // use Nord colors
+    |                              ^ add ; here
+```
+
+Firefox can skip both an unterminated setting and the setting that follows
+it. The lint command reads the files offline and leaves edits to you. It
+exits with `0` for a clean scan, `1` for findings and `2` for a read error.
+The checklist and lint both skip settings inside actual `/* … */`, `//`
+and `#` comments. A `/*` inside a `#` comment is text on that line.
 
 ### fxcss inspect
 
