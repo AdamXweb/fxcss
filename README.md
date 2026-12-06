@@ -5,7 +5,8 @@
 <img width="120" src="https://raw.githubusercontent.com/AdamXweb/fxcss/main/docs/icon.png" alt="fxcss">
 <br>
 <a href="https://pypi.org/project/fxcss/"><img src="https://img.shields.io/pypi/v/fxcss" alt="PyPI"></a>
-<img src="https://github.com/AdamXweb/fxcss/actions/workflows/ci.yml/badge.svg" alt="CI">
+<a href="https://github.com/AdamXweb/fxcss/actions/workflows/ci.yml"><img src="https://github.com/AdamXweb/fxcss/actions/workflows/ci.yml/badge.svg" alt="CI workflow status"></a>
+<a href="https://fxcss.com/docs"><img src="https://img.shields.io/badge/Docs-Field%20Guide-blue" alt="Docs: FXCSS Field Guide"></a>
 <br>
 An all-in-one toolkit for <code>userChrome.css</code> Firefox themes.<br>
 Try and install themes, build them with live editing, and keep them tested
@@ -24,6 +25,8 @@ fxcss try AdamXweb/WhiteSurFirefoxThemeMacOS
 
 Close the preview window when you are done; your everyday Firefox profile is
 unchanged. See [installation options](#installation) if you do not have pipx.
+If the preview does not open, see the
+[troubleshooting guide](https://fxcss.com/docs/troubleshooting-and-configuration).
 
 Choose what you want to do next:
 
@@ -2024,9 +2027,10 @@ session's connection, which shows up as your theme mysteriously not applying.
 
 ## Contributing
 
-Issues and pull requests welcome — particularly landmark definitions for UI
-parts the catalogue doesn't cover yet, and reports of selectors that changed in
-a new Firefox release.
+Issues and pull requests are welcome, particularly landmark definitions for UI
+parts the catalogue doesn't cover yet.
+[Report a bug](https://github.com/AdamXweb/fxcss/issues/new?template=bug_report.yml)
+if a selector changed in a new Firefox release or you hit another problem.
 
 The fxcss.com website lives on the repository's
 [`website` branch](https://github.com/AdamXweb/fxcss/tree/website), with its
