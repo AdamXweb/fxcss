@@ -177,6 +177,14 @@ class ThemeMarkerTests(unittest.TestCase):
         self.assertEqual(install.theme_pref_names(self.theme),
                          ["a.real", "single.quoted", "\\x1b[2Jevil"])
 
+    def test_hash_comments_cannot_hide_the_next_preference(self):
+        from fxcss import checklist
+        path = self.theme / "configuration" / "user.js"
+        path.write_text('# example /*\nuser_pref("theme.color", "#336699");\n'
+                        '# */ user_pref("example.only", false);\n', encoding="utf-8")
+        self.assertEqual(install.theme_pref_names(self.theme), ["theme.color"])
+        self.assertEqual(checklist.pref_names_in(path), ["theme.color"])
+
     def test_cli_shows_the_prefs_before_asking(self):
         from fxcss import cli
         args = cli.build_parser().parse_args(

@@ -505,8 +505,10 @@ def safe_theme_path(theme_root, relative):
 # parenthesis; Firefox reads `user_pref ("x", 1);` as readily as the usual form.
 # Default-branch and AutoConfig directives do not set user preferences in
 # a profile's user.js. Only advertise the declarations Firefox reads there.
+PREF_STRING = r'"(?:\\.|[^"\\])*"' + "|" + r"'(?:\\.|[^'\\])*'"
 PREF_NAME_RE = re.compile(
-    r"""(?:^|(?<=;))\s*user_pref\s*\(\s*(["'])(.+?)\1""", re.M)
+    rf"(?:^|(?<=;))[^\S\n]*user_pref\s*\(\s*(?P<name>{PREF_STRING})|(?:{PREF_STRING})",
+    re.M | re.S)
 
 
 def theme_pref_names(theme_root):
@@ -519,14 +521,13 @@ def theme_pref_names(theme_root):
     shipped = Path(theme_root) / "configuration" / "user.js"
     if not shipped.is_file():
         return []
-    code = _strip_js_comments(shipped.read_text(encoding="utf-8-sig",
-                                                errors="replace"))
-    names = []
-    for match in PREF_NAME_RE.finditer(code):
-        name = _printable(match.group(2))
-        if name not in names:
-            names.append(name)
-    return names
+    return pref_names(shipped.read_text(encoding="utf-8-sig", errors="replace"))
+
+
+def pref_names(text):
+    """Return each declared user preference once, in source order."""
+    matches = PREF_NAME_RE.finditer(_strip_js_comments(text))
+    return list(dict.fromkeys(_printable(m["name"][1:-1]) for m in matches if m["name"]))
 
 
 def _printable(text):
@@ -534,10 +535,17 @@ def _printable(text):
     return text if text.isprintable() else ascii(text)[1:-1]
 
 
+PREF_COMMENTS_OR_STRINGS = re.compile(
+    rf"(?P<comment>/\*.*?(?:\*/|\Z)|//[^\n]*|\#[^\n]*)|(?:{PREF_STRING})", re.S)
+
+
 def _strip_js_comments(text):
-    """JavaScript text with comments removed and strings left as they were."""
-    return re.sub(r"""(/\*.*?(?:\*/|\Z)|//[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')""",
-                  lambda m: m.group(2) or " ", text, flags=re.S)
+    """Mask Firefox preference comments without moving source locations."""
+    def mask(match):
+        if match.lastgroup == "comment":
+            return "\n".join(" " * len(line) for line in match[0].split("\n"))
+        return match[0]
+    return PREF_COMMENTS_OR_STRINGS.sub(mask, text)
 
 
 # --- optional sheets --------------------------------------------------------
