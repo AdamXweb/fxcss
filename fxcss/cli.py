@@ -14,6 +14,7 @@
     fxcss watch        edit CSS and see it live, no restart
     fxcss pick         click any part of the UI to get its CSS selector
     fxcss inspect      look up a selector you already have
+    fxcss lint         locate missing semicolons in theme preference files
     fxcss audit        find selectors that no longer match, and suggest fixes
     fxcss changelog    diff two Firefox builds to see what chrome changed
     fxcss snapshot     record this Firefox's chrome names, to diff against later
@@ -58,6 +59,7 @@ COMMANDS = {
     "watch": "edit CSS and see it live, no restart",
     "pick": "click any part of the UI to get its CSS selector",
     "inspect": "look up a selector you already have",
+    "lint": "locate missing semicolons in theme preference files",
     "init": "add PR previews and CI checks to your theme repo",
     "tweaks": "screenshot every install option into a committable doc",
     "audit": "find selectors that no longer match, and suggest fixes",
@@ -80,7 +82,7 @@ GROUPS = (
      (("try", "owner/repo"), ("install", "owner/repo"), ("profiles", ""),
       ("upgrade", ""), ("rollback", ""), ("adopt", "owner/repo"), ("uninstall", ""))),
     ("Build a theme", "Building a theme?",
-     ("new", "watch", "pick", "inspect"),
+     ("new", "watch", "pick", "inspect", "lint"),
      (("new", "my-theme"), ("watch", ""), ("pick", ""))),
     ("Maintain a theme repository", "Maintaining a theme repository?",
      ("init", "tweaks", "audit", "check", "shot", "compare", "support",
@@ -2769,6 +2771,11 @@ def cmd_inspect(args):
         return probe.inspect_selector(session, args.selector, theme, _references)
 
 
+def cmd_lint(args):
+    from . import lint
+    return lint.run(args)
+
+
 def cmd_audit(args):
     try:
         return _run_audit(args)
@@ -3510,6 +3517,13 @@ def build_parser():
     i.add_argument("selector", help="a CSS selector, e.g. '#urlbar' or '.tab-close-button'")
     i.add_argument("--dark", action="store_true", help="report dark-mode styles")
     i.set_defaults(func=cmd_inspect)
+
+    lin = sub.add_parser("lint", help=COMMANDS["lint"])
+    lin.add_argument("--theme", type=Path, default=Path("."), metavar="DIR",
+                     help="look for preference files under DIR (default: current directory)")
+    lin.add_argument("files", nargs="*", type=Path, metavar="FILE",
+                     help="check specific preference files, relative to --theme or absolute")
+    lin.set_defaults(func=cmd_lint)
 
     a = sub.add_parser("audit", help="find selectors that no longer match anything")
     _common(a)

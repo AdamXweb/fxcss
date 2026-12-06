@@ -28,7 +28,7 @@ import re
 import shlex
 from pathlib import Path
 
-from .install import PREF_NAME_RE, _printable, _strip_js_comments, safe_theme_path
+from .install import _printable, pref_names, safe_theme_path
 from .style import plural as _pl
 
 MAX_README_BYTES = 512 * 1024
@@ -111,13 +111,7 @@ def pref_names_in(path):
     The names come from a theme and are shown in a terminal, so anything
     unprintable in one is escaped rather than replayed.
     """
-    code = _strip_js_comments(_read(path, MAX_PREF_FILE_BYTES, encoding="utf-8-sig"))
-    names = []
-    for match in PREF_NAME_RE.finditer(code):
-        name = _printable(match.group(2))
-        if name not in names:
-            names.append(name)
-    return names
+    return pref_names(_read(path, MAX_PREF_FILE_BYTES, encoding="utf-8-sig"))
 
 
 def prefs_option(relative):
@@ -147,6 +141,13 @@ def _walk(root, limit=20000):
             yield path, "/".join(parts)
 
 
+def discovered_pref_paths(repo_root):
+    """Paths to preference files recognized by their name or directory."""
+    return {relative: path for path, relative in _walk(repo_root)
+            if (PREF_FILE_RE.search(relative) or PREF_DIRS_RE.search(relative))
+            and relative.lower().endswith((".js", ".js.example"))}
+
+
 def pref_files(repo_root, theme_root=None, include=(), source_root=None):
     """Shipped preference files, each with its names and a state guess.
 
@@ -162,8 +163,7 @@ def pref_files(repo_root, theme_root=None, include=(), source_root=None):
     if (theme_root / auto_pref).is_file():
         applied = ((source_root or theme_root) / auto_pref).resolve()
     found = []
-    candidates = {relative: path for path, relative in _walk(repo_root)
-                  if PREF_FILE_RE.search(relative) or PREF_DIRS_RE.search(relative)}
+    candidates = discovered_pref_paths(repo_root)
     # A filename convention helps discovery. A person who names the file
     # explicitly can select any shipped profile preference file.
     for relative in include:
