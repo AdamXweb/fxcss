@@ -43,6 +43,9 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          # A previous refresh may have published while this run was queued.
+          ref: website
       - name: Check out main's README, version and icon
         uses: actions/checkout@v7
         with:
