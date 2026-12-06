@@ -535,8 +535,8 @@ def _printable(text):
 
 
 def _strip_js_comments(text):
-    """JavaScript text with comments removed and strings left as they were."""
-    return re.sub(r"""(/\*.*?(?:\*/|\Z)|//[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')""",
+    """Remove comments in Firefox preference files, preserving quoted strings."""
+    return re.sub(r"""(/\*.*?(?:\*/|\Z)|//[^\n]*|\#[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')""",
                   lambda m: m.group(2) or " ", text, flags=re.S)
 
 
