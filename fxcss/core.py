@@ -2020,6 +2020,54 @@ const win = Services.wm.getMostRecentWindow("navigator:browser");
 })().catch(e => done(String(e)));
 """
 
+# Whether the browser window is unfocused. :-moz-window-inactive is how
+# Firefox tells CSS, and so the state its own styles and a theme's react to.
+WINDOW_UNFOCUSED = """
+const win = Services.wm.getMostRecentWindow("navigator:browser");
+return win.document.documentElement.matches(":-moz-window-inactive");
+"""
+
+# The small window that takes focus from the browser window.
+FOCUS_TAKER = "fxcss-focus-taker"
+
+# Takes focus from the browser window by giving it to another window of this
+# Firefox, as opening a second browser window does. Firefox has no switch for
+# the unfocused state, and no other application can be counted on to be
+# there to take focus. A window that is already unfocused, because another
+# application is in front, is left alone. Returns whether the browser window
+# is unfocused, having waited out the 200ms Firefox takes to fade to it.
+UNFOCUS_WINDOW = """
+const [name] = arguments;
+const done = arguments[arguments.length - 1];
+const win = Services.wm.getMostRecentWindow("navigator:browser");
+(async () => {
+  const sleep = ms => new Promise(resolve => win.setTimeout(resolve, ms));
+  const unfocused = () => win.document.documentElement.matches(":-moz-window-inactive");
+  if (!unfocused()) {
+    const taker = [...Services.wm.getEnumerator(null)].find(w => w.name === name) ||
+      Services.ww.openWindow(null, "about:blank", name,
+                             "chrome,dialog=no,width=240,height=120", null);
+    for (let i = 0; i < 50 && !unfocused(); i++) {
+      taker.focus();
+      await sleep(200);
+    }
+  }
+  await sleep(600);
+  done(unfocused());
+})().catch(e => done(String(e)));
+"""
+
+CLOSE_FOCUS_TAKER = """
+let closed = 0;
+for (const win of Services.wm.getEnumerator(null)) {
+  if (win.name === arguments[0]) {
+    win.close();
+    closed += 1;
+  }
+}
+return closed;
+"""
+
 # Screen geometry: CSS pixels times `scale` are the desktop coordinates a
 # screen capture takes (points on macOS, device pixels elsewhere).
 SCREEN_GEOMETRY = """
@@ -2437,6 +2485,49 @@ def _capture_surface_views(session, outdir, modes, coverage):
         time.sleep(0.5)
 
 
+# How many times the browser window is unfocused before its view is given up on.
+UNFOCUS_ATTEMPTS = 3
+
+
+def _capture_unfocused_views(session, outdir, modes, coverage):
+    """The browser window without focus, in a session of its own.
+
+    Firefox restyles a window that is not the focused one: it fades the title
+    bar, and a theme has rules of its own for :-moz-window-inactive. Every
+    other view is of a focused window, so none of that was ever looked at -- a
+    dark theme whose tab strip turned pale grey on losing focus compared as
+    unchanged.
+
+    Focus that does not come back would change every view taken afterwards,
+    which is why this is not done in the window the other views come from.
+
+    The window can take focus back at any moment, and two captures agree just
+    as well on a focused window, so a capture is only kept if the window is
+    still unfocused once it has settled. Otherwise focus is taken away and the
+    view captured again, UNFOCUS_ATTEMPTS times in all. After that the view is
+    recorded as failed and the run carries on.
+    """
+    from . import capture
+    m = session.m
+    try:
+        for mode in modes:
+            name = f"{mode}-12-unfocused"
+            session.set_dark(mode == "dark")
+            time.sleep(2.0)
+            for attempt in range(1, UNFOCUS_ATTEMPTS + 1):
+                if (m.async_script(UNFOCUS_WINDOW, [FOCUS_TAKER]) is True
+                        and _shot(m, outdir, name, layout=True, keep=WINDOW_UNFOCUSED)):
+                    break
+                if attempt < UNFOCUS_ATTEMPTS:
+                    print(f"  note: {name}: the Firefox window had focus; taking it away "
+                          f"again (attempt {attempt + 1} of {UNFOCUS_ATTEMPTS})", flush=True)
+            else:
+                coverage["failed"][name] = capture.WINDOW_KEPT_FOCUS
+                print(f"  failed {name}: {capture.WINDOW_KEPT_FOCUS}", flush=True)
+    finally:
+        m.script(CLOSE_FOCUS_TAKER, [FOCUS_TAKER])
+
+
 # Back to showing the page's address, as every other view does: emptying the
 # address bar for the search engine button leaves it empty after a blur.
 RESTORE_URLBAR = """
@@ -2663,6 +2754,13 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
         sf.setup_window()
         _capture_surface_views(sf, outdir, modes, coverage)
 
+    # After the surface views on purpose. Their panels are photographed from
+    # the screen and close when Firefox loses focus, so nothing that moves
+    # focus about runs ahead of them.
+    with session.capture_session() as uf:
+        uf.setup_window()
+        _capture_unfocused_views(uf, outdir, modes, coverage)
+
     # Optional stylesheets, one capture per variant. Loaded live as a user
     # sheet by file URI -- relative url()s inside the sheet keep resolving --
     # then removed, so variants never contaminate each other.
@@ -2748,7 +2846,7 @@ def _record_layout(m, outdir: Path, name: str):
 
 
 def _shot(m, outdir: Path, name: str, tries=8, delay=0.5, before=None, element=None,
-          layout=False):
+          layout=False, keep=None):
     """Capture once the window has stopped changing.
 
     Some UI state arrives asynchronously -- the find bar recolours its field
@@ -2766,6 +2864,10 @@ def _shot(m, outdir: Path, name: str, tries=8, delay=0.5, before=None, element=N
 
     `element` crops the capture to that element; `layout` records where the
     window's landmarks were for a full-window view.
+
+    `keep` is a chrome script asked once the capture has settled whether the
+    state it was for still holds. Unless it returns true nothing is written and
+    the result is False, so the caller can set the state up and capture again.
     """
     if before:
         m.script(before)
@@ -2785,10 +2887,13 @@ def _shot(m, outdir: Path, name: str, tries=8, delay=0.5, before=None, element=N
 
     if len(png) < 2000:
         raise RuntimeError(f"screenshot {name} is implausibly small ({len(png)} bytes)")
+    if keep and m.script(keep) is not True:
+        return False
     (outdir / f"{name}.png").write_bytes(png)
     if layout:
         _record_layout(m, outdir, name)
     print(f"  captured {name}.png ({len(png) // 1024} KB)", flush=True)
+    return True
 
 
 # Exactly the areas CustomizableUI registers, measured on both builds. Naming a
