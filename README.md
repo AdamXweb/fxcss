@@ -231,6 +231,7 @@ fxcss install ~/src/my-theme                   # a local checkout works too
 fxcss install owner/theme --subpath 2.WithTST  # one of several editions
 fxcss install owner/theme --prefs user.js      # also a shipped preference file
 fxcss install --list-profiles                  # see what it found first
+fxcss upgrade --with theme-nord,compact-tabs   # change the optional sheets later
 ```
 
 **Put a theme into the Firefox profile you actually use** — the cross-platform
@@ -291,6 +292,12 @@ than leaving you to find them in the repository:
 
   Include which? ↑↓←→ and space to tick, or e.g. 1,3 or all [1,25]
 ```
+
+The choice is not final. [`fxcss upgrade --with`](#fxcss-upgrade) changes the
+optional stylesheets of a theme that is already installed, so you can work
+through a theme's colour schemes one at a time without uninstalling anything.
+To look at one first, `fxcss try owner/theme --with theme-nord` opens it in a
+throwaway Firefox.
 
 When a theme ships both, colour schemes (named `theme-…`, or after a palette
 such as `nord` or `catppuccin-mocha`) are listed apart from the tweaks; any
@@ -575,6 +582,7 @@ fxcss upgrade --check                # report only; exit code says what it found
 fxcss upgrade --audit                # check the new version against your Firefox first
 fxcss upgrade --compare              # see it before deciding: installed vs new, rendered
 fxcss upgrade --ref v2.1.0           # somewhere specific
+fxcss upgrade --with theme-nord,compact-tabs   # change the optional sheets
 fxcss rollback                       # …and back again
 ```
 
@@ -582,6 +590,25 @@ fxcss rollback                       # …and back again
 *of the kind it tracks*: an install that took a release moves to the newest
 tag, one that followed a branch moves to that branch's current commit, and one
 pinned with `--ref` does not move at all unless you say so.
+
+#### Changing the optional stylesheets
+
+`--with` changes which optional stylesheets an installed theme uses, such as
+its colour scheme. There is nothing to uninstall first, and it works when the
+theme itself is already up to date:
+
+```bash
+fxcss profiles                                # the sheets installed now
+fxcss upgrade --with theme-nord,compact-tabs  # exactly these from now on
+fxcss upgrade --with ''                       # none
+```
+
+`--with` replaces the whole selection, so name every sheet you want to keep:
+with `theme-dracula` and `compact-tabs` installed, `--with theme-nord` alone
+drops `compact-tabs` as well. Without `--with`, an upgrade keeps the sheets
+already installed. `--prefs` works the same way for shipped preference files.
+The version it replaces is kept like any other upgrade, so `fxcss rollback`
+undoes the change. Restart Firefox to see it.
 
 It stops rather than surprise you, in four places:
 
