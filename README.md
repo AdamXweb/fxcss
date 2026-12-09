@@ -1182,7 +1182,13 @@ percentage, but no comparison image is drawn and it does not count towards
 Changed pixels are counted in the captures' own pixels, not in the scaled-down
 pictures, so a one-pixel border still counts at a high device pixel ratio.
 Small per-channel color differences and isolated antialiasing shifts between
-unchanged surrounding colors are ignored as rendering noise.
+unchanged surrounding colors are ignored as rendering noise. An area that
+changed color evenly is not noise and still counts, so a toolbar made slightly
+lighter is reported even though none of its pixels moved far. That needs an
+area at least five pixels across whose pixels all moved by three or more
+levels, by amounts no more than one level apart. A faint change to a thin
+line, or one whose amount varies from pixel to pixel as it does over a
+texture, is still treated as noise.
 
 #### Distinct changes
 

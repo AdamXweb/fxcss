@@ -76,6 +76,222 @@ class AntialiasNoiseTests(unittest.TestCase):
                 self.assertEqual(compare.diff_stats(base, head)[0], 1)
 
 
+class FlatRecolourTests(unittest.TestCase):
+    """A flat area that moved by less than the noise threshold is a change."""
+
+    SIZE = (200, 120)
+    BAR = (0, 20, 200, 60)  # a toolbar across the capture
+    PATCH = (40, 20, 160, 60)
+
+    def recoloured(self, delta, box=None, base=GREY):
+        before = Image.new("RGB", self.SIZE, base)
+        after = before.copy()
+        after.paste(tuple(c + delta for c in base), box or self.BAR)
+        return before, after
+
+    def patched(self, colour):
+        """A grey capture whose head has colour(x, y) at each pixel of PATCH."""
+        before = Image.new("RGB", self.SIZE, GREY)
+        after = before.copy()
+        for y in range(self.PATCH[1], self.PATCH[3]):
+            for x in range(self.PATCH[0], self.PATCH[2]):
+                after.putpixel((x, y), colour(x, y))
+        return before, after
+
+    def area(self, box):
+        return (box[2] - box[0]) * (box[3] - box[1])
+
+    def test_a_toolbar_a_shade_lighter_or_darker_counts_in_full(self):
+        # 9 and 19 are what a slightly lighter unfocused window moved by.
+        for delta in (9, 19, -9, compare.FLAT_MIN_DELTA, compare.NOISE_THRESHOLD - 1):
+            with self.subTest(delta=delta):
+                changed, total, mask = compare.diff_stats(*self.recoloured(delta))
+                self.assertEqual((changed, total), (self.area(self.BAR), 200 * 120))
+                self.assertEqual(mask.getbbox(), self.BAR)
+
+    def test_a_whole_capture_recoloured_counts_to_its_edges(self):
+        before, after = self.recoloured(9, (0, 0) + self.SIZE)
+        self.assertEqual(compare.diff_stats(before, after)[0], 200 * 120)
+
+    def test_a_tint_moves_each_channel_by_its_own_amount(self):
+        before = Image.new("RGB", self.SIZE, GREY)
+        after = before.copy()
+        after.paste((128 + 7, 128, 128 - 5), self.BAR)
+        self.assertEqual(compare.diff_stats(before, after)[0], self.area(self.BAR))
+
+    def test_a_shift_too_small_to_see_is_still_noise(self):
+        changed, _, mask = compare.diff_stats(*self.recoloured(compare.FLAT_MIN_DELTA - 1))
+        self.assertEqual((changed, mask.getbbox()), (0, None))
+
+    def test_a_faint_line_thinner_than_an_area_is_still_noise(self):
+        thin = compare.FLAT_SPAN - 1
+        # At the edge of the capture as much as in the middle of it.
+        for box in ((0, 20, 200, 20 + thin), (90, 0, 90 + thin, 120), (0, 0, thin, 120),
+                    (0, 0, 200, thin), (200 - thin, 0, 200, 120), (0, 120 - thin, 200, 120)):
+            with self.subTest(box=box):
+                self.assertEqual(compare.diff_stats(*self.recoloured(9, box))[0], 0)
+
+    def test_an_area_just_wide_enough_counts(self):
+        for corner in ((90, 40), (0, 0), (200 - compare.FLAT_SPAN, 120 - compare.FLAT_SPAN)):
+            with self.subTest(corner=corner):
+                box = corner + (corner[0] + compare.FLAT_SPAN, corner[1] + compare.FLAT_SPAN)
+                changed, _, mask = compare.diff_stats(*self.recoloured(9, box))
+                self.assertEqual((changed, mask.getbbox()), (self.area(box), box))
+
+    def test_faint_differences_that_vary_from_pixel_to_pixel_are_noise(self):
+        # What repeated captures of a tab label differ by: a few levels,
+        # never the same amount on neighbouring pixels.
+        cases = {
+            "here and there": lambda x, y: 3 + (x * 7 + y * 13) % 4 if (x + y) % 2 else 0,
+            "darker by varying amounts": lambda x, y: -(5 + (x * 7 + y * 13) % 4),
+            "two levels apart": lambda x, y: 9 + 2 * ((x + y) % 2),
+            # The same size either way: only the direction tells it from a recolour.
+            "lighter then darker": lambda x, y: 9 if (x + y) % 2 else -9,
+            "much lighter then much darker": lambda x, y: 22 if (x + y) % 2 else -22,
+        }
+        for name, amount in cases.items():
+            with self.subTest(name):
+                before, after = self.patched(
+                    lambda x, y: tuple(c + amount(x, y) for c in GREY))
+                changed, _, mask = compare.diff_stats(before, after)
+                self.assertEqual((changed, mask.getbbox()), (0, None))
+
+    def test_one_even_channel_does_not_hide_another_that_varies(self):
+        for channel in range(3):
+            with self.subTest(channel=channel):
+                def colour(x, y):
+                    rgb = [137, 137, 137]
+                    rgb[channel] = 128 + (x * 7 + y * 13) % 4
+                    return tuple(rgb)
+                self.assertEqual(compare.diff_stats(*self.patched(colour))[0], 0)
+
+    def test_a_shift_too_small_to_see_does_not_count_for_holding_one_larger_pixel(self):
+        # Every pixel of the square has to have moved enough, not only its middle.
+        before, after = self.recoloured(compare.FLAT_MIN_DELTA - 1, (0, 0) + self.SIZE)
+        after.putpixel((100, 60), tuple(c + compare.FLAT_MIN_DELTA for c in GREY))
+        changed, _, mask = compare.diff_stats(before, after)
+        self.assertEqual((changed, mask.getbbox()), (0, None))
+
+    def test_an_image_that_is_not_rgb_is_left_to_the_threshold(self):
+        # Every caller converts to RGB first; a palette image cannot be
+        # filtered at all, and must not raise here.
+        before, after = [image.convert("P") for image in self.recoloured(9)]
+        self.assertEqual(compare.diff_stats(before, after)[1], 200 * 120)
+        before, after = [image.convert("L") for image in self.recoloured(9)]
+        self.assertEqual(compare.diff_stats(before, after)[0], 0)
+
+    def test_amounts_a_level_apart_are_one_recolour(self):
+        before, after = self.patched(lambda x, y: tuple(c + 9 + (x + y) % 2 for c in GREY))
+        changed, _, mask = compare.diff_stats(before, after)
+        self.assertEqual((changed, mask.getbbox()), (self.area(self.PATCH), self.PATCH))
+
+    def test_a_translucent_bar_over_a_gradient_is_a_recolour(self):
+        # 85% of a ten-level change is 8.5, which rounds to 8 on one pixel and
+        # 9 on the next depending on what is behind it.
+        backdrop = Image.linear_gradient("L").resize(self.SIZE)
+        before, after = [
+            Image.merge("RGB", [backdrop.point(lambda v, c=colour: round(0.85 * c + 0.15 * v))] * 3)
+            for colour in (200, 210)]
+        deltas = ImageChops.difference(before, after).getextrema()[0]
+        self.assertEqual(deltas, (8, 9))
+        self.assertEqual(compare.diff_stats(before, after)[0], 200 * 120)
+
+    def test_opposite_shifts_side_by_side_are_both_recolours(self):
+        before = Image.new("RGB", self.SIZE, GREY)
+        after = before.copy()
+        after.paste(tuple(c + 9 for c in GREY), (0, 20, 100, 60))
+        after.paste(tuple(c - 9 for c in GREY), (100, 20, 200, 60))
+        self.assertEqual(compare.diff_stats(before, after)[0], self.area(self.BAR))
+
+    def test_unchanged_text_on_a_recoloured_bar_stays_out_of_the_change(self):
+        before, after = self.recoloured(9)
+        for image in (before, after):
+            image.paste((20, 20, 20), (60, 36, 140, 44))  # a label, same in both
+        changed, _, mask = compare.diff_stats(before, after)
+        self.assertEqual(changed, self.area(self.BAR) - 80 * 8)
+        self.assertEqual(mask.getpixel((100, 40)), 0)
+        self.assertEqual(mask.getpixel((59, 40)), 255)
+
+    def test_faint_noise_beside_a_recolour_is_not_swept_in(self):
+        before, after = self.recoloured(9)
+        for y in range(60, 66):  # a jittery fringe right under the bar
+            for x in range(40, 160):
+                after.putpixel((x, y), tuple(c + 4 + (x * 7 + y * 13) % 5 for c in GREY))
+        changed, _, mask = compare.diff_stats(before, after)
+        self.assertEqual((changed, mask.getbbox()), (self.area(self.BAR), self.BAR))
+
+    def test_a_recolour_beside_a_strong_change_adds_to_it(self):
+        before, after = self.recoloured(9)
+        after.paste((255, 255, 255), (0, 60, 200, 80))
+        self.assertEqual(compare.diff_stats(before, after)[0], self.area(self.BAR) + 200 * 20)
+
+    def test_a_gradient_that_shifts_evenly_is_a_recolour(self):
+        before = Image.linear_gradient("L").resize(self.SIZE).point(lambda v: v // 2).convert("RGB")
+        after = before.point(lambda v: v + 9)
+        self.assertEqual(compare.diff_stats(before, after)[0], 200 * 120)
+
+    def test_a_gradient_whose_slope_changed_counts_only_while_it_is_gentle(self):
+        def sloped(amount, rows):
+            before = Image.new("RGB", self.SIZE, GREY)
+            after = before.copy()
+            for y in range(rows):
+                after.paste(tuple(c + amount(y) for c in GREY), (0, 20 + y, 200, 21 + y))
+            return before, after
+
+        # A level more every four rows: no square holds amounts two apart.
+        self.assertEqual(compare.diff_stats(*sloped(lambda y: 3 + y // 4, 40))[0], 200 * 40)
+        # Two levels more every row is further apart than FLAT_SPREAD allows.
+        self.assertEqual(compare.diff_stats(*sloped(lambda y: 2 * y, 10))[0], 0)
+
+    def test_a_capture_that_grew_is_compared_over_its_new_area(self):
+        # compare_view pads the shorter capture with white before measuring.
+        near_white = (249, 249, 251)
+        before, after = compare._pad([Image.new("RGB", (200, 100), near_white),
+                                      Image.new("RGB", (200, 120), near_white)])
+        changed, _, mask = compare.diff_stats(before, after)
+        self.assertEqual((changed, mask.getbbox()), (200 * 20, (0, 100, 200, 120)))
+
+
+class MoveOrRecolourTests(unittest.TestCase):
+    """detect_shift calls a region moved only when moving explains the change."""
+
+    SIZE = (1280, 400)
+    BAND = (0, 40, 1280, 200)
+
+    def gradient(self, lighter=0):
+        image = Image.new("RGB", self.SIZE, GREY)
+        band = Image.linear_gradient("L").resize((1280, 160)).point(
+            lambda v: 60 + v * 160 // 255 + lighter)
+        image.paste(Image.merge("RGB", [band] * 3), self.BAND[:2])
+        return image
+
+    def test_a_gradient_made_lighter_has_not_moved(self):
+        # Lighter by five levels is, row for row, the same gradient five rows up.
+        self.assertIsNone(compare.detect_shift(self.gradient(), self.gradient(5), self.BAND))
+
+    def test_a_label_added_to_a_recoloured_gradient_does_not_make_it_a_move(self):
+        head = self.gradient(5)
+        head.paste((255, 255, 255), (600, 110, 660, 123))
+        self.assertIsNone(compare.detect_shift(self.gradient(), head, self.BAND))
+
+    def test_a_block_that_moved_is_a_move_whatever_its_colour(self):
+        # Pale yellow on white differs by 65 in blue and by 7 in brightness.
+        for colour in ((0, 0, 0), (255, 255, 190)):
+            with self.subTest(colour=colour):
+                base = Image.new("RGB", (320, 160), "white")
+                base.paste(colour, (40, 60, 200, 80))
+                head = Image.new("RGB", (320, 160), "white")
+                head.paste(colour, (40, 62, 200, 82))
+                self.assertEqual(compare.detect_shift(base, head, (0, 30, 320, 160)), (0, 2))
+
+    def test_a_block_that_moved_and_changed_colour_is_not_only_a_move(self):
+        base = Image.new("RGB", (320, 160), "white")
+        base.paste((0, 0, 0), (40, 60, 200, 80))
+        head = Image.new("RGB", (320, 160), "white")
+        head.paste((200, 0, 0), (40, 62, 200, 82))
+        self.assertIsNone(compare.detect_shift(base, head, (0, 30, 320, 160)))
+
+
 class CaptureResolutionTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -179,6 +395,27 @@ class CaptureResolutionTests(unittest.TestCase):
         self.border(size, top=101, thickness=1, delta=compare.NOISE_THRESHOLD - 1)
         view, = self.run_compare()["views"]
         self.assertEqual((view["changed_pixels"], view["image"]), (0, None))
+
+    def test_a_faint_recolour_of_a_bar_is_reported_and_pictured(self):
+        size = (1280, 400)
+        self.border(size, top=40, thickness=60, delta=9)
+        self.assert_border_reported(self.run_compare(), size, 40, 60)
+
+    def test_a_gradient_made_lighter_is_not_reported_as_moved(self):
+        # Lighter by five levels is, row for row, the same gradient five rows
+        # up; nothing about it says it moved.
+        base = Image.new("RGB", (1280, 400), GREY)
+        band = Image.linear_gradient("L").resize((1280, 160)).point(lambda v: 60 + v * 160 // 255)
+        base.paste(Image.merge("RGB", [band] * 3), (0, 120))
+        head = base.copy()
+        head.paste(Image.merge("RGB", [band.point(lambda v: v + 5)] * 3), (0, 120))
+        base.save(self.base / "light-01-window.png")
+        head.save(self.head / "light-01-window.png")
+        report = self.run_compare()
+        view, = report["views"]
+        self.assertEqual(view["changed_pixels"], 1280 * 160)
+        change, = report["changes"]
+        self.assertNotIn("moved", change)
 
     def test_differently_sized_captures_share_their_unchanged_region(self):
         content = Image.new("RGB", (1200, 600), "white")
