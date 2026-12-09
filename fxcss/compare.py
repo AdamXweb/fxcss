@@ -40,11 +40,19 @@ PANEL_WIDTH = 960
 LABEL_HEIGHT = 34
 GAP = 10
 # Per-channel difference below this is treated as noise (antialiasing, subpixel
-# text rendering) rather than a real change.
+# text rendering) rather than a real change, unless it is a flat recolour.
 NOISE_THRESHOLD = 24
 # A slightly larger delta is noise only at an isolated antialiased edge with
 # unchanged foreground/background neighbours, never on a line or a flat fill.
 ANTIALIAS_MAX_DELTA = 32
+# Noise varies from one pixel to the next. An area this many pixels across in
+# which every pixel moved by one same amount is a recolour -- a toolbar a shade
+# lighter -- so it counts from a far smaller difference than a lone pixel does.
+# "The same" takes in amounts one level apart, which is all rounding does to a
+# translucent surface over a backdrop that is not flat.
+FLAT_SPAN = 5
+FLAT_MIN_DELTA = 3
+FLAT_SPREAD = 1
 HIGHLIGHT = (255, 0, 128)
 
 # Changes are found on a grid of CELL-pixel squares; two changed squares at
@@ -145,6 +153,57 @@ def _without_isolated_antialias(base, head, channel_max, mask):
     return mask
 
 
+def _flat_recolours(base, head, channel_max):
+    """Mark the areas that changed colour by less than the noise threshold.
+
+    Making an unfocused window a shade lighter moved its toolbars by 9 levels
+    in light and 19 in dark: a quarter of the view, plain to see, and under
+    NOISE_THRESHOLD throughout, so it compared as unchanged. The noise seen
+    between repeated captures is nothing like that: on the CI runners it is up
+    to 3 levels in the antialiasing of a tab label and nowhere else, never one
+    amount over an area.
+
+    A pixel is the middle of a recolour when every pixel of the FLAT_SPAN
+    square around it moved by at least FLAT_MIN_DELTA, and each channel moved
+    by signed amounts no more than FLAT_SPREAD apart across that square. The
+    recolour is every pixel of those squares, which takes in the pixels at
+    the edge of the area whose own square reaches past it.
+
+    What this leaves to the noise threshold: a line thinner than FLAT_SPAN, a
+    difference under FLAT_MIN_DELTA, and a surface whose pixels moved by
+    amounts further apart than FLAT_SPREAD within one square (a texture, a
+    gradient given a much steeper slope).
+    """
+    if base.mode != "RGB":
+        return None
+    faint = channel_max.point(
+        lambda v: 255 if FLAT_MIN_DELTA <= v < NOISE_THRESHOLD else 0)
+    box = faint.getbbox()
+    if box is None:
+        return None
+    reach = FLAT_SPAN // 2
+    # Wide enough for the square around every faint pixel. Where that is past
+    # the edge of the capture Pillow fills in black on both sides, which is no
+    # difference, so an area at the edge is judged as it would be anywhere.
+    box = (box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach)
+    moved_enough = channel_max.crop(box).point(lambda v: 255 if v >= FLAT_MIN_DELTA else 0)
+    flat = ImageChops.darker(faint.crop(box), moved_enough.filter(ImageFilter.MinFilter(FLAT_SPAN)))
+    if not flat.getbbox():
+        return None
+    for before, after in zip(base.crop(box).split(), head.crop(box).split()):
+        # Signed, around 128: a difference alone would take one pixel lighter
+        # and the next one darker for the same amount.
+        moved = ImageChops.subtract(after, before, 1, 128)
+        spread = ImageChops.subtract(moved.filter(ImageFilter.MaxFilter(FLAT_SPAN)),
+                                     moved.filter(ImageFilter.MinFilter(FLAT_SPAN)))
+        flat = ImageChops.darker(flat, spread.point(lambda v: 255 if v <= FLAT_SPREAD else 0))
+        if not flat.getbbox():
+            return None
+    mask = Image.new("L", base.size, 0)
+    mask.paste(flat.filter(ImageFilter.MaxFilter(FLAT_SPAN)), box[:2])
+    return mask
+
+
 def diff_stats(base, head):
     """Return (changed_pixel_count, total, mask) ignoring sub-threshold noise.
 
@@ -152,7 +211,8 @@ def diff_stats(base, head):
     difference. Luminance averages the channels, so a chroma-only shift -- a
     toolbar tinted from blue-grey to peach, say -- can slide under the
     threshold while being plainly visible. Recolouring is exactly the kind of
-    change a theme differ exists to catch.
+    change a theme differ exists to catch, which is also why a flat area that
+    moved by less than the threshold still counts (see _flat_recolours).
     """
     delta = ImageChops.difference(base, head)
     channel_max = delta.split()[0]
@@ -160,6 +220,9 @@ def diff_stats(base, head):
         channel_max = ImageChops.lighter(channel_max, channel)
     mask = channel_max.point(lambda v: 255 if v >= NOISE_THRESHOLD else 0)
     mask = _without_isolated_antialias(base, head, channel_max, mask)
+    recoloured = _flat_recolours(base, head, channel_max)
+    if recoloured is not None:
+        mask = ImageChops.lighter(mask, recoloured)
     changed = mask.histogram()[255]
     return changed, base.width * base.height, mask
 
@@ -369,6 +432,15 @@ def _best_offset(a, b, limit):
     return best
 
 
+def _strong_changes(before, after):
+    """How many pixels of two same-sized images differ by the noise threshold or more."""
+    delta = ImageChops.difference(before, after)
+    channel_max = delta.split()[0]
+    for channel in delta.split()[1:]:
+        channel_max = ImageChops.lighter(channel_max, channel)
+    return channel_max.point(lambda v: 255 if v >= NOISE_THRESHOLD else 0).histogram()[255]
+
+
 def detect_shift(base, head, box, limit=8):
     """(dx, dy) in pixels when the head region is the base region moved, else None.
 
@@ -376,8 +448,15 @@ def detect_shift(base, head, box, limit=8):
     pixel diff that is text edges everywhere, different in each view; as a
     move it is one change, whatever page the view happens to show.
     """
-    b, h = base.crop(box).convert("L"), head.crop(box).convert("L")
+    before, after = base.crop(box), head.crop(box)
+    b, h = before.convert("L"), after.convert("L")
     if min(b.size) < 16:
+        return None
+    # What moves leaves strong differences at its edges. Without any, the
+    # region was recoloured: that passes the check below at every offset, and
+    # a gradient made lighter has the very profile of one that slid.
+    changed = _strong_changes(before, after)
+    if not changed:
         return None
     dy = _best_offset(_profile(h, 1), _profile(b, 1), limit)
     dx = _best_offset(_profile(h, 0), _profile(b, 0), limit)
@@ -389,9 +468,14 @@ def detect_shift(base, head, box, limit=8):
     inner = (margin, margin, b.width - margin, b.height - margin)
     if inner[2] <= inner[0] or inner[3] <= inner[1]:
         return None
-    moved = b.crop((inner[0] - dx, inner[1] - dy, inner[2] - dx, inner[3] - dy))
+    source = (inner[0] - dx, inner[1] - dy, inner[2] - dx, inner[3] - dy)
+    moved = b.crop(source)
     left = ImageChops.difference(h.crop(inner), moved).point(lambda v: 255 if v >= NOISE_THRESHOLD else 0)
     if left.histogram()[255] > 0.002 * moved.width * moved.height:
+        return None
+    # The move has to account for most of what changed. A label added to a bar
+    # that was also made a shade lighter is not that bar having moved.
+    if 2 * _strong_changes(before.crop(source), after.crop(inner)) >= changed:
         return None
     return dx, dy
 

@@ -3823,7 +3823,7 @@ class ComboVerdictTests(unittest.TestCase):
     fighting over the same pixels through different rules (tabs-swapclose vs
     windows-swapclose share no declarations at all). The rendered images are
     the honest judge, with "identical" meaning the same thing it means in
-    compare: zero pixels changed above the noise threshold.
+    compare: no changed pixel, by diff_stats' count.
     """
 
     def image(self, colour):
@@ -3842,10 +3842,18 @@ class ComboVerdictTests(unittest.TestCase):
 
     def test_noise_below_the_diff_threshold_still_counts_as_identical(self):
         from fxcss.tweaks import combo_verdict
-        near = self.image((100, 100, 110))       # the DiffStats noise case
+        near = self.image((100, 100, 100))
+        near.putpixel((12, 8), (100, 100, 110))  # the DiffStats noise case
         captures = {"a": self.image((200, 50, 50)),
                     "b": self.image((100, 100, 100)), "a+b": near}
         self.assertEqual(combo_verdict(self.entry("a+b"), captures), "b")
+
+    def test_a_combo_a_shade_off_all_over_is_more_than_its_parts(self):
+        from fxcss.tweaks import combo_verdict
+        captures = {"a": self.image((200, 50, 50)),
+                    "b": self.image((100, 100, 100)),
+                    "a+b": self.image((100, 100, 110))}
+        self.assertIsNone(combo_verdict(self.entry("a+b"), captures))
 
     def test_a_combo_that_is_more_than_its_parts_matches_nothing(self):
         from fxcss.tweaks import combo_verdict
