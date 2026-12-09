@@ -2528,6 +2528,136 @@ def _capture_unfocused_views(session, outdir, modes, coverage):
         m.script(CLOSE_FOCUS_TAKER, [FOCUS_TAKER])
 
 
+# How many times the address bar results are opened before their view is given
+# up on.
+URLBAR_RESULTS_ATTEMPTS = 3
+
+# What is typed, and the bookmarks it finds. The word is in no page, tab or
+# bookmark these captures start with, so the rows are the same on every run.
+# The bookmarks go in the Bookmarks Menu, which no view shows; the toolbar
+# holds the ones every other view is taken with.
+URLBAR_RESULTS_QUERY = "harbour"
+URLBAR_RESULTS_BOOKMARKS = (("Harbour docs", "https://example.org/harbour/docs"),
+                            ("Harbour changelog", "https://example.net/harbour/changelog"),
+                            ("Harbour roadmap", "https://example.com/harbour/roadmap"))
+
+# Suggestions from a search engine depend on the network and on the day, and
+# Firefox warms up a connection to the first result; neither belongs in a
+# capture. The rows are bookmarks, so a theme's own preferences may not turn
+# bookmark results off here: these lines come after the theme's.
+URLBAR_RESULTS_PREFS = """
+user_pref("browser.search.suggest.enabled", false);
+user_pref("browser.urlbar.suggest.searches", false);
+user_pref("browser.urlbar.suggest.trending", false);
+user_pref("browser.urlbar.suggest.quickactions", false);
+user_pref("browser.urlbar.suggest.bookmark", true);
+user_pref("browser.urlbar.speculativeConnect.enabled", false);
+"""
+
+SEED_URLBAR_RESULTS = """
+const [bookmarks] = arguments;
+const done = arguments[arguments.length - 1];
+const {PlacesUtils} = Services.wm.getMostRecentWindow("navigator:browser");
+(async () => {
+  for (const [title, url] of bookmarks) {
+    await PlacesUtils.bookmarks.insert({
+      parentGuid: PlacesUtils.bookmarks.menuGuid,
+      type: PlacesUtils.bookmarks.TYPE_BOOKMARK, title, url});
+  }
+  done(true);
+})().catch(e => done(String(e)));
+"""
+
+# Types into the address bar the way a person does, which is what opens the
+# dropdown: setting the field's value, as *-02-urlbar does, runs no search.
+# Returns once Firefox has every result for what was typed.
+OPEN_URLBAR_RESULTS = """
+const [query] = arguments;
+const done = arguments[arguments.length - 1];
+const win = Services.wm.getMostRecentWindow("navigator:browser");
+const bar = win.gURLBar;
+(async () => {
+  bar.focus();
+  bar.search(query);
+  await bar.lastQueryContextPromise;
+  done(true);
+})().catch(e => done(String(e)));
+"""
+
+# Whether the capture is of the state the view is for: the dropdown open with
+# every bookmark seeded for it, in a focused window, with no row hovered.
+#
+# The rows are asked of Firefox rather than measured, so a theme that hides
+# some of them is still captured as it draws them. Focus is part of the state
+# because Firefox closes the dropdown and takes the focus ring off the field
+# when its window loses focus, and reopening it there gives a dropdown under
+# an unfocused window's toolbars: a different picture from the same theme.
+URLBAR_RESULTS_SHOWN = """
+const win = Services.wm.getMostRecentWindow("navigator:browser");
+const doc = win.document;
+const listed = new Set([...doc.querySelectorAll("#urlbar .urlbarView-row")]
+  .filter(row => row.result && !row.hidden)
+  .map(row => row.result.payload.url));
+return win.gURLBar.view.isOpen
+  && doc.getElementById("urlbar").hasAttribute("focused")
+  && !doc.documentElement.matches(":-moz-window-inactive")
+  && !doc.querySelector("#urlbar .urlbarView-row:hover")
+  && %s.every(url => listed.has(url));
+""" % json.dumps([url for _title, url in URLBAR_RESULTS_BOOKMARKS])
+
+
+def _capture_urlbar_results_views(session, outdir, modes, coverage):
+    """The address bar with its results dropdown open, in a session of its own.
+
+    *-02-urlbar has text in the address bar and no dropdown under it, because
+    nothing was typed. So the dropdown -- its background, the selected row, the
+    headings, the links -- was in no view, and a theme that repainted it
+    compared as unchanged.
+
+    The rows come from bookmarks this session adds, and it changes what the
+    address bar suggests (see URLBAR_RESULTS_PREFS), which is why it is not
+    the window the other views come from.
+
+    A dropdown that has closed captures as an ordinary window, and two
+    captures agree on that just as well, so a capture is only kept if it is
+    still of the state the view is for once it has settled (see
+    URLBAR_RESULTS_SHOWN). Otherwise the window is given focus and the
+    dropdown opened and captured again, URLBAR_RESULTS_ATTEMPTS times in all.
+    After that the view is recorded as failed and the run carries on.
+    """
+    from . import capture
+    m = session.m
+    seeded = m.async_script(SEED_URLBAR_RESULTS, [[list(b) for b in URLBAR_RESULTS_BOOKMARKS]])
+    if seeded is not True:
+        print(f"  note: seeding the address bar's results returned {seeded!r}", flush=True)
+    # Low on the page, clear of the dropdown: a row under the pointer is drawn
+    # hovered.
+    width, height = m.script(VIEWPORT_SIZE)
+    _pointer(m, width // 2, height - 8)
+    for mode in modes:
+        name = f"{mode}-13-urlbar-results"
+        session.set_dark(mode == "dark")
+        time.sleep(2.0)
+        try:
+            for attempt in range(1, URLBAR_RESULTS_ATTEMPTS + 1):
+                m.async_script(ACTIVATE_WINDOW)
+                opened = m.async_script(OPEN_URLBAR_RESULTS, [URLBAR_RESULTS_QUERY])
+                if opened is True and _shot(m, outdir, name, layout=True,
+                                            keep=URLBAR_RESULTS_SHOWN):
+                    break
+                if attempt < URLBAR_RESULTS_ATTEMPTS:
+                    problem = ("the results were not open in a focused window" if opened is True
+                               else f"opening the results returned {opened!r}")
+                    print(f"  note: {name}: {problem}; opening them again "
+                          f"(attempt {attempt + 1} of {URLBAR_RESULTS_ATTEMPTS})", flush=True)
+            else:
+                coverage["failed"][name] = capture.RESULTS_NOT_SHOWN
+                print(f"  failed {name}: {capture.RESULTS_NOT_SHOWN}", flush=True)
+        finally:
+            m.script(RESTORE_URLBAR)
+            time.sleep(0.8)
+
+
 # Back to showing the page's address, as every other view does: emptying the
 # address bar for the search engine button leaves it empty after a blur.
 RESTORE_URLBAR = """
@@ -2761,6 +2891,11 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
         uf.setup_window()
         _capture_unfocused_views(uf, outdir, modes, coverage)
 
+    # Last of the sessions that need the window focused, for the same reason.
+    with session.capture_session(extra_prefs=URLBAR_RESULTS_PREFS) as ur:
+        ur.setup_window()
+        _capture_urlbar_results_views(ur, outdir, modes, coverage)
+
     # Optional stylesheets, one capture per variant. Loaded live as a user
     # sheet by file URI -- relative url()s inside the sheet keep resolving --
     # then removed, so variants never contaminate each other.
@@ -2816,11 +2951,11 @@ LAYOUT_STATE = """
 const [landmarks] = arguments;
 const win = Services.wm.getMostRecentWindow("navigator:browser");
 const boxes = [];
-for (const [category, selector] of landmarks) {
+for (const [category, selector, over] of landmarks) {
   for (const el of win.document.querySelectorAll(selector)) {
     const r = el.getBoundingClientRect();
     if (r.width > 0 && r.height > 0 && (!el.checkVisibility || el.checkVisibility())) {
-      boxes.push([category, r.x, r.y, r.width, r.height]);
+      boxes.push([category, r.x, r.y, r.width, r.height].concat(over ? ["over"] : []));
     }
   }
 }
@@ -2832,7 +2967,9 @@ def _record_layout(m, outdir: Path, name: str):
     """Note where each landmark was in a full-window capture (see capture.LAYOUT)."""
     from . import capture
     try:
-        state = m.script(LAYOUT_STATE, [[list(pair) for pair in capture.LAYOUT_LANDMARKS]])
+        state = m.script(LAYOUT_STATE, [[
+            [category, selector, selector in capture.LAYOUT_OVERLAYS]
+            for category, selector in capture.LAYOUT_LANDMARKS]])
     except MarionetteError as exc:
         print(f"  note: could not record the layout of {name}: {str(exc)[:80]}", flush=True)
         return
