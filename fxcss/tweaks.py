@@ -251,8 +251,8 @@ def combo_verdict(entry, captures):
     button while sharing no declarations at all. The rendered images settle
     it: if `a+b` is identical to `b` alone, then `a` did nothing in that
     combination, and that is a fact about pixels rather than a judgement.
-    Identical means what it means everywhere else in fxcss -- zero pixels
-    changed above diff_stats' noise threshold.
+    Identical means what it means everywhere else in fxcss -- diff_stats
+    counts no changed pixel.
 
     Only combinations are judged, and only against their own constituents:
     `a+b` matching some unrelated option c would be a coincidence worth
