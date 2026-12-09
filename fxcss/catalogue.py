@@ -46,7 +46,8 @@ LANDMARKS = [
     ("Address bar", "container-label", "#userContext-label", "Container identity label",
      "Names the active tab's container (e.g. Banking) inside the address bar."),
     ("Address bar", "urlbar-results", "#urlbar-results", "Address bar dropdown",
-     "Suggestion list shown while typing. Rendered inside the window, so it is themeable."),
+     "Suggestion list shown while typing, so it is missing here; the Address bar results "
+     "views capture it open. Rendered inside the window, so it is themeable."),
     ("Address bar", "search-engine", "#urlbar .searchmode-switcher", "Search engine button",
      "Picks the engine for a search. Shown while the address bar is focused and empty, "
      "so it is often missing here; the Search engine views capture it hovered and open."),

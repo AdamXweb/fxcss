@@ -43,6 +43,11 @@ PANEL_LOST = ("the panel was closed or covered each time it was opened; Firefox 
 # had it back, each time the view was taken. Never an accepted reason to skip.
 WINDOW_KEPT_FOCUS = ("the Firefox window had focus each time the view was taken; "
                      "run the capture again without using the machine")
+# Why an address-bar-results view failed: each time it was taken the dropdown
+# was closed, lacked the bookmarks added for it, or was in a window without
+# focus, which Firefox draws differently. Never an accepted reason to skip.
+RESULTS_NOT_SHOWN = ("the address bar's results were not open in a focused window each "
+                     "time the view was taken; run the capture again without using the machine")
 
 VIEWS = (
     View("01-window", "Browser window", "Window", True, None, ()),
@@ -61,6 +66,7 @@ VIEWS = (
          ("no account button on this Firefox",) + SCREEN_CAPTURE_REASONS),
     View("11-settings", "Settings", "Settings", True, (0, 25), ()),
     View("12-unfocused", "Unfocused window", "Window", True, (0, 28), ()),
+    View("13-urlbar-results", "Address bar results", "Address bar", True, (0, 28), ()),
     View("04-audio", "Tab playing audio", "Tabs", False, None, ()),
     View("05-muted", "Tab muted", "Tabs", False, None, ()),
     View("06-containers", "Container tabs", "Tabs", False, None, ()),
@@ -84,6 +90,13 @@ EXTRAS = tuple(v.key for v in EXTRA_VIEWS)
 LAYOUT_LANDMARKS = (
     ("Address bar", "#urlbar"),
     ("Address bar", "#identity-box"),
+    # The open dropdown lies over the toolbars and the page, and from Firefox
+    # 158 #urlbar no longer grows to hold it. Before then #urlbar grows larger
+    # than the navigation toolbar, so the field needs a box of its own to stay
+    # the smallest one around what is typed in it.
+    ("Address bar", "#urlbar .urlbar-input-container"),
+    ("Address bar", "#urlbar .urlbarView"),
+    ("Address bar", "#urlbar .urlbarView-background"),
     ("Tabs", "#TabsToolbar"),
     ("Tabs", "#vertical-tabs"),
     ("Toolbars", "#nav-bar"),
@@ -95,6 +108,12 @@ LAYOUT_LANDMARKS = (
     ("Find bar", "findbar"),
     ("Content", "#tabbrowser-tabpanels"),
 )
+
+# The landmarks that lie over the rest of the window while they show. What
+# changes inside one is in it, whichever smaller landmark it happens to cover:
+# the open dropdown reaches down over the tab strip of a theme that puts its
+# tabs under the toolbars, and a change to a row is not a change to the tabs.
+LAYOUT_OVERLAYS = frozenset({"#urlbar .urlbarView", "#urlbar .urlbarView-background"})
 
 
 def view_name(view, mode):

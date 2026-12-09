@@ -53,6 +53,8 @@ panel:has(> .searchmode-switcher-panel-list) { --panel-background: #34c759 !impo
 #PanelUI-fxa { background-color: #5856d6 !important; }
 /* The window when another window has focus. */
 :root:-moz-window-inactive #nav-bar { background: #30b0c7 !important; }
+/* The address bar's results dropdown. */
+#urlbar .urlbarView-row { background-color: #ffcc00 !important; }
 """
 STATE_CONTENT_CSS = """@-moz-document url-prefix("about:preferences") {
   body { background-color: #e6194b !important; }
@@ -64,7 +66,7 @@ STATE_VIEWS = frozenset(
     | {f"{mode}-{view}" for mode in ("light", "dark")
        for view in ("05-toolbar-hover", "06-search-engine", "07-search-menu",
                     "08-app-menu", "09-extensions-panel", "10-account-panel", "11-settings",
-                    "12-unfocused")})
+                    "12-unfocused", "13-urlbar-results")})
 
 
 def fxcss(*args):

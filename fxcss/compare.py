@@ -386,7 +386,9 @@ def locate(name, box, frame, layout):
 
     The landmark is the element in the view's recorded layout holding most of
     the region; nested ones (the address bar inside the toolbar) resolve to the
-    smallest. A cropped surface has no layout: the whole image is its landmark.
+    smallest, unless one of them lies over the others (see
+    capture.LAYOUT_OVERLAYS), which wins. A cropped surface has no layout: the
+    whole image is its landmark.
     """
     entry = layout.get(name)
     whole = (0, 0, frame[0], frame[1])
@@ -396,14 +398,15 @@ def locate(name, box, frame, layout):
     scale = frame[0] / entry["width"]
     best_key = None
     for item in entry["boxes"]:
-        if not (isinstance(item, list) and len(item) == 5 and item[0] in capture.CATEGORIES
-                and all(isinstance(v, (int, float)) for v in item[1:])):
+        over = isinstance(item, list) and item[5:] == ["over"]
+        if not (isinstance(item, list) and len(item) == 5 + over and item[0] in capture.CATEGORIES
+                and all(isinstance(v, (int, float)) for v in item[1:5])):
             continue
-        category, x, y, w, h = item
+        category, x, y, w, h = item[:5]
         landmark = (round(x * scale), round(y * scale), round((x + w) * scale), round((y + h) * scale))
         inside = _area((max(box[0], landmark[0]), max(box[1], landmark[1]),
                         min(box[2], landmark[2]), min(box[3], landmark[3]))) / max(1, _area(box))
-        key = (round(inside, 2), -_area(landmark))
+        key = (round(inside, 2), over, -_area(landmark))
         if inside >= 0.3 and (best_key is None or key > best_key):
             best, best_key = (category, landmark), key
     return best
