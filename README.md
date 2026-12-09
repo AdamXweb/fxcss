@@ -985,7 +985,7 @@ audio tab indicators, container tabs, an overflowing tab strip, a private window
 compact density, the sidebar, right-to-left chrome, and customize mode. It also
 captures the surfaces no window view shows, in light and dark: hovered toolbar
 buttons, the search engine button and its menu, the app menu, extensions and
-account panels, and Settings.
+account panels, Settings, and the window without focus.
 
 Audio views set Firefox's playing and muted tab attributes directly. They test
 the appearance of those indicators without requiring a sound device or playing
@@ -1108,6 +1108,27 @@ and the command ends with one line naming the view and a non-zero exit status,
 so `fxcss check` cannot pass without it. Run the capture again. Something that
 covers a panel and leaves the navigation bar clear is not noticed.
 
+#### The unfocused window
+
+`*-12-unfocused` is the browser window when another window has focus, in light
+and dark. Firefox restyles that window: it fades the title bar, dims toolbar
+buttons on macOS, and matches `:-moz-window-inactive`, which themes style too.
+Every other view is of a focused window, so a theme whose tab strip turns pale
+on losing focus used to compare as unchanged.
+
+Firefox has no switch for this state, so the capture opens a small window of
+the same Firefox and gives it focus, then photographs the browser window with
+Marionette as usual. It runs in a browser session of its own, so focus that is
+slow to come back cannot change another view. A capture is kept only if the
+window is still unfocused once it has settled. If it has focus again, focus is
+taken away and the view captured again, three times in all. After that the
+view is recorded as failed, the rest of the run carries on, and the command
+ends with a non-zero exit status, as it does for a panel that would not stay
+open.
+
+When another application is in front for the whole run the window is already
+unfocused and is captured as it is.
+
 ### fxcss compare
 
 ```bash
@@ -1145,7 +1166,7 @@ fxcss compare --base shots/before --head shots/after --out diff/ \
 against capture names. The standard names are `light-` or `dark-` followed by
 `01-window`, `02-urlbar`, `03-findbar`, `04-dialog`, `05-toolbar-hover`,
 `06-search-engine`, `07-search-menu`, `08-app-menu`, `09-extensions-panel`,
-`10-account-panel` or `11-settings`; `extra-04-audio`,
+`10-account-panel`, `11-settings` or `12-unfocused`; `extra-04-audio`,
 `extra-05-muted`, `extra-06-containers`, `extra-07-many-tabs`,
 `extra-08-private`, `extra-09-compact`, `extra-10-sidebar-bookmarks`,
 `extra-11-sidebar-history`, `extra-12-rtl`, `extra-13-customize`,

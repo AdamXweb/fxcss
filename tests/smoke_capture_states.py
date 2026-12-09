@@ -51,6 +51,8 @@ panel:has(> .searchmode-switcher-panel-list) { --panel-background: #34c759 !impo
 #appMenu-mainView { background-color: #ff9500 !important; }
 #unified-extensions-view { background-color: #4363d8 !important; }
 #PanelUI-fxa { background-color: #5856d6 !important; }
+/* The window when another window has focus. */
+:root:-moz-window-inactive #nav-bar { background: #30b0c7 !important; }
 """
 STATE_CONTENT_CSS = """@-moz-document url-prefix("about:preferences") {
   body { background-color: #e6194b !important; }
@@ -61,7 +63,8 @@ STATE_VIEWS = frozenset(
      "extra-15-toolbar", "extra-04-audio", "extra-05-muted"}
     | {f"{mode}-{view}" for mode in ("light", "dark")
        for view in ("05-toolbar-hover", "06-search-engine", "07-search-menu",
-                    "08-app-menu", "09-extensions-panel", "10-account-panel", "11-settings")})
+                    "08-app-menu", "09-extensions-panel", "10-account-panel", "11-settings",
+                    "12-unfocused")})
 
 
 def fxcss(*args):

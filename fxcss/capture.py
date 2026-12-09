@@ -39,6 +39,10 @@ NO_SEARCH_BUTTON = "no search engine button on this Firefox"
 # closed or behind another window every time. Never an accepted reason to skip.
 PANEL_LOST = ("the panel was closed or covered each time it was opened; Firefox "
               "probably lost focus, so run the capture again without using the machine")
+# Why an unfocused-window view failed: the browser window still had focus, or
+# had it back, each time the view was taken. Never an accepted reason to skip.
+WINDOW_KEPT_FOCUS = ("the Firefox window had focus each time the view was taken; "
+                     "run the capture again without using the machine")
 
 VIEWS = (
     View("01-window", "Browser window", "Window", True, None, ()),
@@ -56,6 +60,7 @@ VIEWS = (
     View("10-account-panel", "Account panel", "Panels", True, (0, 25),
          ("no account button on this Firefox",) + SCREEN_CAPTURE_REASONS),
     View("11-settings", "Settings", "Settings", True, (0, 25), ()),
+    View("12-unfocused", "Unfocused window", "Window", True, (0, 28), ()),
     View("04-audio", "Tab playing audio", "Tabs", False, None, ()),
     View("05-muted", "Tab muted", "Tabs", False, None, ()),
     View("06-containers", "Container tabs", "Tabs", False, None, ()),
