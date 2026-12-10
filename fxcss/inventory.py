@@ -27,6 +27,7 @@ as an incomplete analysis rather than a clean bill of health.
 
 import os
 import re
+from collections import deque
 from pathlib import Path
 from urllib.parse import unquote
 from .style import plural as _pl, agree as _agree
@@ -81,16 +82,20 @@ MAX_SHEET_BYTES = 4 * 1024 * 1024
 # @import or url() inside either is never mistaken for a live reference, and
 # a "/*" inside a string never starts a comment. Imports keep the text up to
 # the terminating semicolon, which is where the condition lives.
-_UNQUOTED_URL = r'''(?:\\(?:[0-9a-fA-F]{1,6}[ \t\r\n\f]?|[^\r\n\f])|[^\\"'()\s])+'''
+_UNQUOTED_URL = r'''(?:\\(?:[0-9a-fA-F]{1,6}[ \t\r\n\f]|[^\r\n\f])|[^\\"'()\s])+'''
 _TOKEN_RE = re.compile(r"""
     /\*.*?(?:\*/|\Z)
-  | @import\s+(?:url\(\s*)?(?P<q1>["'])(?P<imp>(?:\\.|(?!(?P=q1))[^\\\n])*)(?P=q1)\s*\)?(?P<cond>[^;]*)
+  | @import\s+(?:url\(\s*)?"(?P<imp1>[^"\\\n]*(?:\\.[^"\\\n]*)*)"\s*\)?(?P<cond1>[^;]*)
+  | @import\s+(?:url\(\s*)?'(?P<imp2>[^'\\\n]*(?:\\.[^'\\\n]*)*)'\s*\)?(?P<cond2>[^;]*)
   | @import\s+url\(\s*(?P<bimp>__URL__)\s*\)(?P<bcond>[^;]*)
-  | (?<![\w-])url\(\s*(?P<q2>["'])(?P<url>(?:\\.|(?!(?P=q2))[^\\\n])*)(?P=q2)\s*\)
+  | (?<![\w-])url\(\s*"(?P<url1>[^"\\\n]*(?:\\.[^"\\\n]*)*)"\s*\)
+  | (?<![\w-])url\(\s*'(?P<url2>[^'\\\n]*(?:\\.[^'\\\n]*)*)'\s*\)
   | (?<![\w-])url\(\s*(?P<burl>__URL__)\s*\)
-  | (?P<q3>["'])(?:\\.|(?!(?P=q3))[^\\\n])*(?:(?P=q3)|(?=\n)|\Z)
+  | "[^"\\\n]*(?:\\.[^"\\\n]*)*(?:"|(?=\n)|\\?\Z)
+  | '[^'\\\n]*(?:\\.[^'\\\n]*)*(?:'|(?=\n)|\\?\Z)
 """.replace("__URL__", _UNQUOTED_URL), re.S | re.I | re.X)
 
+_LAYER_RE = re.compile(r"^layer(?:\([^)]*\))?\s*", re.I)
 _ESCAPE_RE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})[ \t\n]?|(.))", re.S)
 _PREF_RE = re.compile(r"""-moz-(?:bool-)?pref\(\s*(["'])(.*?)\1""", re.S)
 _SCHEME_RE = re.compile(r"^[A-Za-z][\w+.-]*:")
@@ -120,28 +125,37 @@ def references(text):
     """
     for match in _TOKEN_RE.finditer(text):
         kind = target = condition = None
-        if match.group("imp") is not None:
-            kind, target, condition = "import", match.group("imp"), match.group("cond")
+        if match.group("imp1") is not None:
+            kind, target, condition = "import", match.group("imp1"), match.group("cond1")
+        elif match.group("imp2") is not None:
+            kind, target, condition = "import", match.group("imp2"), match.group("cond2")
         elif match.group("bimp") is not None:
             kind, target, condition = "import", match.group("bimp"), match.group("bcond")
-        elif match.group("url") is not None:
-            kind, target = "url", match.group("url")
+        elif match.group("url1") is not None:
+            kind, target = "url", match.group("url1")
+        elif match.group("url2") is not None:
+            kind, target = "url", match.group("url2")
         elif match.group("burl") is not None:
             kind, target = "url", match.group("burl")
         else:
             continue
-        condition = (condition or "").strip()
-        # ``layer(name)`` alone is not a condition on loading.
-        condition = re.sub(r"^layer(?:\([^)]*\))?\s*", "", condition).strip()
-        prefs = [name for _, name in _PREF_RE.findall(condition)]
-        if prefs:
-            condition_kind = "pref"
-        elif condition.lower().startswith("supports("):
-            condition_kind = "supports"
-        elif condition:
-            condition_kind = "media"
-        else:
+        if kind == "url":
+            condition = ""
+            prefs = []
             condition_kind = ""
+        else:
+            condition = (condition or "").strip()
+            # ``layer(name)`` alone is not a condition on loading.
+            condition = _LAYER_RE.sub("", condition).strip()
+            prefs = [name for _, name in _PREF_RE.findall(condition)] if condition else []
+            if prefs:
+                condition_kind = "pref"
+            elif condition.lower().startswith("supports("):
+                condition_kind = "supports"
+            elif condition:
+                condition_kind = "media"
+            else:
+                condition_kind = ""
         yield {"kind": kind, "target": css_unescape(target).strip(),
                "condition": condition, "condition_kind": condition_kind,
                "prefs": prefs}
@@ -268,7 +282,7 @@ def scan(chrome_dir, entries=None, option_names=None):
             "no userChrome.css or userContent.css: nothing Firefox loads by name")
         return inventory
 
-    queue = []
+    queue = deque()
     for name in present:
         scope = ENTRY_SCOPES.get(name, "chrome")
         inventory["sheets"][name] = {"scope": {scope}, "conditional": False,
@@ -276,21 +290,54 @@ def scan(chrome_dir, entries=None, option_names=None):
         queue.append(name)
 
     seen_edges = set()
+    parsed = {}
+    emitted = {}
     while queue:
-        relative = queue.pop(0)
+        relative = queue.popleft()
         sheet = inventory["sheets"][relative]
         if len(inventory["sheets"]) > MAX_SHEETS:
             inventory["complete"] = False
             inventory["reasons"].append(f"more than {MAX_SHEETS} stylesheets; stopped reading")
             break
-        text = _read(_locate(root, relative))
-        if text is None:
-            inventory["complete"] = False
-            inventory["reasons"].append(f"{relative} could not be read")
-            continue
-        for ref in references(text):
+        if relative not in parsed:
+            text = _read(_locate(root, relative))
+            if text is None:
+                inventory["complete"] = False
+                inventory["reasons"].append(f"{relative} could not be read")
+                continue
+            parsed[relative] = list(references(text))
+        revisit = relative in emitted
+        sheet_edges = emitted.setdefault(relative, [])
+        for idx, ref in enumerate(parsed[relative]):
+            scope_list = sorted(sheet["scope"])
+            if revisit:
+                edge = sheet_edges[idx]
+                edge["scope"] = scope_list
+                resolved = edge["resolved"]
+                if edge["status"] == "resolved" and (
+                        ref["kind"] == "import" or resolved.lower().endswith(".css")):
+                    conditional = sheet["conditional"] or bool(ref["condition_kind"])
+                    known = inventory["sheets"][resolved]
+                    grew = not sheet["scope"] <= known["scope"]
+                    known["scope"] |= sheet["scope"]
+                    if known["conditional"] and not conditional:
+                        known["conditional"] = False
+                        grew = True
+                    if grew and resolved not in queue:
+                        queue.append(resolved)
+                elif edge["status"] == "conditional" and not (
+                        ref["condition_kind"] or sheet["conditional"]):
+                    edge["status"] = "missing"
+                    if edge in inventory["conditional"]:
+                        inventory["conditional"].remove(edge)
+                    key = (relative, resolved, ref["kind"])
+                    if key not in seen_edges:
+                        inventory["unresolved"].append(edge)
+                        seen_edges.add(key)
+                continue
             edge = dict(ref, source=relative, resolved=None, status=None,
-                        scope=sorted(sheet["scope"]))
+                        scope=scope_list)
+            sheet_edges.append(edge)
             local = local_target(ref["target"])
             if local is None:
                 edge["status"] = "external"
@@ -345,9 +392,9 @@ def scan(chrome_dir, entries=None, option_names=None):
                 edge["status"] = "missing"
                 if key not in seen_edges:
                     inventory["unresolved"].append(edge)
+                    seen_edges.add(key)
             else:
                 edge["status"] = "missing"
-            seen_edges.add(key)
             inventory["edges"].append(edge)
 
     for relative, sheet in inventory["sheets"].items():

@@ -701,6 +701,8 @@ def _safe_members(archive, destination: Path):
         if not (member.isfile() or member.isdir()):
             continue
         target = (root / member.name).resolve()
+        if target == root and member.isdir():
+            continue
         if not str(target).startswith(str(root) + os.sep):
             raise FetchError(f"archive tried to write outside the target: {member.name}")
         total += max(member.size, 0)

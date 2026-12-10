@@ -53,6 +53,14 @@ DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 ATTRIBUTE = re.compile(r"\[[^\]]*\]")
 PARENTHESES = re.compile(r"\([^()]*\)")
 DECLARED = re.compile(r"(?<![\w-])(--[A-Za-z_][\w-]*)\s*:")
+_D_STR = r'"[^"\\\n]*(?:\\.[^"\\\n]*)*(?:"|(?=\n)|\\?\Z)'
+_S_STR = r"'[^'\\\n]*(?:\\.[^'\\\n]*)*(?:'|(?=\n)|\\?\Z)"
+_BLANK_RE = re.compile(
+    r'/\*.*?(?:\*/|\Z)|(?i:url)\((?:\s*(?:' + _D_STR + '|' + _S_STR + r')\s*|[^()"\']*)\)|'
+    + _D_STR + '|' + _S_STR + r'|\\.',
+    re.S)
+_NON_NEWLINE = re.compile(r"[^\n]+")
+_DELIM_RE = re.compile(r"[{};]")
 
 
 class Unavailable(Exception):
@@ -177,7 +185,18 @@ class Builds:
                       **{k: sorted(v) for k, v in names.items()}}
             try:
                 self.cache.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(gzip.compress(json.dumps(record).encode("utf-8")))
+                tmp_path = None
+                try:
+                    with tempfile.NamedTemporaryFile(
+                            dir=self.cache, prefix=f".{path.name}.", suffix=".tmp",
+                            delete=False) as handle:
+                        tmp_path = Path(handle.name)
+                        handle.write(gzip.compress(json.dumps(record).encode("utf-8")))
+                    os.replace(tmp_path, path)
+                    tmp_path = None
+                finally:
+                    if tmp_path is not None:
+                        tmp_path.unlink(missing_ok=True)
             except OSError:
                 pass  # a cache that cannot be written only costs a download next time
         return names
@@ -218,10 +237,10 @@ def release_info(timeout=15):
 
 def _blank(text):
     """Comments, strings and url() bodies as spaces, so offsets and lines hold."""
-    keep = lambda m: re.sub(r"[^\n]", " ", m.group(0))  # noqa: E731
-    text = audit.COMMENT.sub(keep, text)
-    text = audit.URLS.sub(keep, text)
-    return audit.STRINGS.sub(keep, text)
+    return _BLANK_RE.sub(
+        lambda m: m.group(0) if m.group(0).startswith("\\")
+        else _NON_NEWLINE.sub(lambda s: " " * len(s.group(0)), m.group(0)),
+        text)
 
 
 def _split_list(blanked, original):
@@ -256,22 +275,21 @@ def stylesheet(text):
     preludes (@media, @-moz-document, @supports) are containers, not rules.
     """
     blanked = _blank(text)
-    breaks = [i for i, ch in enumerate(blanked) if ch == "\n"]
-    line_at = lambda offset: bisect.bisect_left(breaks, offset) + 1  # noqa: E731
+    breaks = [m.start() for m in re.finditer("\n", blanked)]
     selectors, start = {}, 0
-    for i, ch in enumerate(blanked):
-        if ch == "{":
-            prelude = blanked[start:i]
+    for match in _DELIM_RE.finditer(blanked):
+        pos = match.start()
+        if match.group(0) == "{":
+            prelude = blanked[start:pos]
             stripped = prelude.strip()
             if stripped and not stripped.startswith("@"):
-                for key, written, offset in _split_list(prelude, text[start:i]):
-                    selectors.setdefault(key, (line_at(start + offset), written))
-            start = i + 1
-        elif ch in ";}":
-            start = i + 1
+                for key, written, offset in _split_list(prelude, text[start:pos]):
+                    selectors.setdefault(key, (bisect.bisect_left(breaks, start + offset) + 1, written))
+        start = pos + 1
     properties = {}
-    for match in DECLARED.finditer(blanked):
-        properties.setdefault(match.group(1), line_at(match.start()))
+    if "--" in blanked:
+        for match in DECLARED.finditer(blanked):
+            properties.setdefault(match.group(1), bisect.bisect_left(breaks, match.start()) + 1)
     return selectors, properties
 
 

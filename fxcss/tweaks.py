@@ -16,7 +16,6 @@ problem audit catches for selectors applies to optional sheets, which rot at
 least as fast.
 """
 
-import io
 import time
 from pathlib import Path
 
@@ -44,7 +43,8 @@ PANEL_MAX_SCALE = 3.0   # ...but never magnified past this, which only blurs
 
 def _capture(session, outdir: Path, name: str):
     core._shot(session.m, outdir, name)
-    return Image.open(outdir / f"{name}.png").convert("RGB")
+    with Image.open(outdir / f"{name}.png") as image:
+        return image.convert("RGB")
 
 
 def _shrink(image, width):
@@ -70,6 +70,9 @@ def _fit(image, width, max_scale=PANEL_MAX_SCALE):
                          max(1, round(image.height * scale))), Image.LANCZOS)
 
 
+_LUT_NONZERO = [0] + [255] * 255
+
+
 def _clusters(mask, cell=CELL):
     """Group changed pixels into clusters, as [(bbox, changed_pixel_count)].
 
@@ -78,16 +81,37 @@ def _clusters(mask, cell=CELL):
     cell anyway. Pure Python on purpose -- a clustering dependency for this
     would be absurd, and the mask is small.
     """
+    if mask.mode != "L":
+        mask = mask.convert("L")
+    if not mask.getbbox():
+        return []
     width, height = mask.size
     cols, rows = (width + cell - 1) // cell, (height + cell - 1) // cell
-    counts = [0] * (cols * rows)
-    data = mask.getdata()
-    for index, value in enumerate(data):
-        if value:
-            counts[(index // width) // cell * cols + (index % width) // cell] += 1
+    exact_counts = False
+    if cell <= 8:
+        binary = mask.point(_LUT_NONZERO)
+        if width == cols * cell and height == rows * cell:
+            grid = binary.reduce(cell)
+        else:
+            padded = Image.new("L", (cols * cell, rows * cell), 0)
+            padded.paste(binary, (0, 0))
+            grid = padded.reduce(cell)
+        counts = grid.tobytes()
+    else:
+        exact_counts = True
+        counts = [0] * (cols * rows)
+        data = mask.tobytes()
+        for y in range(height):
+            row_offset = (y // cell) * cols
+            row_start = y * width
+            row = data[row_start:row_start + width]
+            if any(row):
+                for x, value in enumerate(row):
+                    if value:
+                        counts[row_offset + x // cell] += 1
 
     seen = [False] * (cols * rows)
-    out = []
+    clusters = []
     for start in range(cols * rows):
         if not counts[start] or seen[start]:
             continue
@@ -96,7 +120,8 @@ def _clusters(mask, cell=CELL):
         while stack:
             current = stack.pop()
             cells.append(current)
-            total += counts[current]
+            if exact_counts:
+                total += counts[current]
             cy, cx = divmod(current, cols)
             for dy in (-1, 0, 1):
                 for dx in (-1, 0, 1):
@@ -108,9 +133,32 @@ def _clusters(mask, cell=CELL):
                             stack.append(neighbour)
         xs = [c % cols for c in cells]
         ys = [c // cols for c in cells]
-        out.append(((min(xs) * cell, min(ys) * cell,
-                     min(width, (max(xs) + 1) * cell),
-                     min(height, (max(ys) + 1) * cell)), total))
+        box = (min(xs) * cell, min(ys) * cell,
+               min(width, (max(xs) + 1) * cell),
+               min(height, (max(ys) + 1) * cell))
+        clusters.append((box, cells, total))
+
+    if exact_counts:
+        return [(box, total) for box, _cells, total in clusters]
+
+    out = []
+    for i, (box, cells, _total) in enumerate(clusters):
+        x0, y0, x1, y1 = box
+        overlaps = any(
+            i != j and x0 < bx1 and bx0 < x1 and y0 < by1 and by0 < y1
+            for j, ((bx0, by0, bx1, by1), _, _) in enumerate(clusters)
+        )
+        if not overlaps:
+            total = sum(mask.crop(box).histogram()[1:])
+        else:
+            total = sum(
+                sum(mask.crop((cx * cell, cy * cell,
+                               min(width, (cx + 1) * cell),
+                               min(height, (cy + 1) * cell))).histogram()[1:])
+                for c in cells
+                for cy, cx in (divmod(c, cols),)
+            )
+        out.append((box, total))
     return out
 
 

@@ -21,7 +21,7 @@ from pathlib import Path
 # completion than by anything invented here.
 PATH_OPTIONS = frozenset({
     "--theme", "--out", "--base", "--head", "--keep", "--patch", "--shot",
-    "--baseline", "--profile", "--config",
+    "--baseline", "--config",
 })
 
 # Options taking optional stylesheets; --variants/--combo also combine them
@@ -151,6 +151,8 @@ def candidates(words, cword, cwd=None):
         return []                                    # shell does filenames
     if previous == "--firefox":
         return [c for c in channel_names() if c.startswith(current)]
+    if previous == "--profile":
+        return [p for p in profile_names() if p.startswith(current)]
     if previous in SHEET_OPTIONS:
         names = sheet_names(words, cwd)
         if previous in ("--variants", "--combo"):
@@ -170,8 +172,6 @@ def candidates(words, cword, cwd=None):
 
     if command == "completions":
         return [s for s in SHELLS if s.startswith(current)]
-    if command in ("uninstall",):
-        return [p for p in profile_names() if p.startswith(current)]
     return []
 
 
