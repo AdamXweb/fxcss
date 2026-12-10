@@ -210,9 +210,9 @@ class UrlbarResultsSessionTests(unittest.TestCase):
 
     def test_capture_views_gives_the_view_its_own_session_after_the_unfocused_one(self):
         source = inspect.getsource(core._capture_views)
-        own = ("    with session.capture_session(extra_prefs=URLBAR_RESULTS_PREFS) as ur:\n"
-               "        ur.setup_window()\n"
-               "        _capture_urlbar_results_views(ur, outdir, modes, coverage)\n")
+        own = ("        with session.capture_session(extra_prefs=URLBAR_RESULTS_PREFS) as ur:\n"
+               "            ur.setup_window()\n"
+               "            _capture_urlbar_results_views(ur, outdir, modes, coverage)\n")
         self.assertEqual(source.count(own), 1)
         self.assertEqual(source.count("URLBAR_RESULTS"), 1)
         order = [source.index(step) for step in (
