@@ -21,9 +21,13 @@ Usage:
 """
 
 import argparse
+import concurrent.futures
 import fnmatch
+import functools
+import io
 import json
 import math
+import os
 import re
 import sys
 from collections import Counter, deque
@@ -68,7 +72,23 @@ MAX_REGIONS = 8
 SAME_CHANGE = 0.5
 CHANGE_IMAGE = re.compile(r"change-\d{2,3}\.png\Z")
 
+# Precomputed 256-entry lookup tables for Image.point(), avoiding Python
+# lambda invocations on every threshold pass.
+_LUT_NONZERO = [255 if v else 0 for v in range(256)]
+_LUT_NOISE = [255 if v >= NOISE_THRESHOLD else 0 for v in range(256)]
+_LUT_AA = [255 if NOISE_THRESHOLD <= v <= ANTIALIAS_MAX_DELTA else 0 for v in range(256)]
+_LUT_FAINT = [255 if FLAT_MIN_DELTA <= v < NOISE_THRESHOLD else 0 for v in range(256)]
+_LUT_MOVED = [255 if v >= FLAT_MIN_DELTA else 0 for v in range(256)]
+_LUT_SPREAD = [255 if v <= FLAT_SPREAD else 0 for v in range(256)]
+_NEIGHBOUR_KERNEL = ImageFilter.Kernel((3, 3), (1, 1, 1, 1, 0, 1, 1, 1, 1), scale=1)
 
+
+def _open_rgb(path):
+    with Image.open(path) as image:
+        return image.convert("RGB")
+
+
+@functools.lru_cache(maxsize=16)
 def load_font(size):
     try:
         return ImageFont.load_default(size=size)
@@ -99,7 +119,7 @@ def shrink_mask(mask, size):
     """
     if mask.size == size:
         return mask
-    return mask.resize(size, Image.BOX).point(lambda v: 255 if v else 0)
+    return mask.resize(size, Image.BOX).point(_LUT_NONZERO)
 
 
 def _without_isolated_antialias(base, head, channel_max, mask):
@@ -113,15 +133,13 @@ def _without_isolated_antialias(base, head, channel_max, mask):
     """
     if base.mode != "RGB" or min(base.size) < 3:
         return mask
-    candidates = channel_max.point(
-        lambda v: 255 if NOISE_THRESHOLD <= v <= ANTIALIAS_MAX_DELTA else 0)
+    candidates = channel_max.point(_LUT_AA)
     if not candidates.getbbox():
         return mask
     # Summing only the neighbours excludes even sub-threshold changes there.
     # Pillow leaves border pixels unchanged, which also excludes candidates
     # without a complete neighbourhood.
-    neighbours = channel_max.filter(ImageFilter.Kernel(
-        (3, 3), (1, 1, 1, 1, 0, 1, 1, 1, 1), scale=1)).point(lambda v: 255 if v else 0)
+    neighbours = channel_max.filter(_NEIGHBOUR_KERNEL).point(_LUT_NONZERO)
     candidates = ImageChops.subtract(candidates, neighbours)
     box = candidates.getbbox()
     if box is None:
@@ -176,8 +194,7 @@ def _flat_recolours(base, head, channel_max):
     """
     if base.mode != "RGB":
         return None
-    faint = channel_max.point(
-        lambda v: 255 if FLAT_MIN_DELTA <= v < NOISE_THRESHOLD else 0)
+    faint = channel_max.point(_LUT_FAINT)
     box = faint.getbbox()
     if box is None:
         return None
@@ -186,7 +203,7 @@ def _flat_recolours(base, head, channel_max):
     # the edge of the capture Pillow fills in black on both sides, which is no
     # difference, so an area at the edge is judged as it would be anywhere.
     box = (box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach)
-    moved_enough = channel_max.crop(box).point(lambda v: 255 if v >= FLAT_MIN_DELTA else 0)
+    moved_enough = channel_max.crop(box).point(_LUT_MOVED)
     flat = ImageChops.darker(faint.crop(box), moved_enough.filter(ImageFilter.MinFilter(FLAT_SPAN)))
     if not flat.getbbox():
         return None
@@ -196,7 +213,7 @@ def _flat_recolours(base, head, channel_max):
         moved = ImageChops.subtract(after, before, 1, 128)
         spread = ImageChops.subtract(moved.filter(ImageFilter.MaxFilter(FLAT_SPAN)),
                                      moved.filter(ImageFilter.MinFilter(FLAT_SPAN)))
-        flat = ImageChops.darker(flat, spread.point(lambda v: 255 if v <= FLAT_SPREAD else 0))
+        flat = ImageChops.darker(flat, spread.point(_LUT_SPREAD))
         if not flat.getbbox():
             return None
     mask = Image.new("L", base.size, 0)
@@ -215,10 +232,13 @@ def diff_stats(base, head):
     moved by less than the threshold still counts (see _flat_recolours).
     """
     delta = ImageChops.difference(base, head)
-    channel_max = delta.split()[0]
-    for channel in delta.split()[1:]:
+    if delta.getbbox(alpha_only=False) is None:
+        return 0, base.width * base.height, Image.new("L", base.size, 0)
+    channels = delta.split()
+    channel_max = channels[0]
+    for channel in channels[1:]:
         channel_max = ImageChops.lighter(channel_max, channel)
-    mask = channel_max.point(lambda v: 255 if v >= NOISE_THRESHOLD else 0)
+    mask = channel_max.point(_LUT_NOISE)
     mask = _without_isolated_antialias(base, head, channel_max, mask)
     recoloured = _flat_recolours(base, head, channel_max)
     if recoloured is not None:
@@ -271,19 +291,45 @@ def _pad(images):
     return [pad(im) for im in images]
 
 
-def compare_view(name, base_path, head_path, outdir, min_percent=0.0, _keep=None):
+def compare_view(name, base_path, head_path, outdir, min_percent=0.0, _keep=None,
+                 _full_dir=None):
     # Measured at capture resolution: scaled to the panel width first, a thin
     # border blends under the noise threshold, and two captures of different
     # widths would each scale differently and differ everywhere.
-    base, head = _pad([Image.open(base_path).convert("RGB"), Image.open(head_path).convert("RGB")])
+    title, mode = title_for(name)
+    base_bytes = Path(base_path).read_bytes()
+    head_bytes = Path(head_path).read_bytes()
+    with Image.open(io.BytesIO(head_bytes)) as head_im:
+        head_rgb = head_im.convert("RGB")
+    head_norm = None
+    if _full_dir is not None:
+        head_norm = normalise(head_rgb)
+        head_norm.save(_full_dir / f"{name}.png", optimize=True)
+
+    if base_bytes == head_bytes:
+        total = head_rgb.width * head_rgb.height
+        return {
+            "view": name,
+            "title": title,
+            "mode": mode,
+            "category": capture.category_for(name),
+            "changed_pixels": 0,
+            "total_pixels": total,
+            "percent": 0.0,
+            "image": None,
+        }
+
+    with Image.open(io.BytesIO(base_bytes)) as base_im:
+        base_rgb = base_im.convert("RGB")
+    base, head = _pad([base_rgb, head_rgb])
 
     changed, total, mask = diff_stats(base, head)
     pct = 100.0 * changed / total if total else 0.0
 
     result = {
         "view": name,
-        "title": title_for(name)[0],
-        "mode": title_for(name)[1],
+        "title": title,
+        "mode": mode,
         "category": capture.category_for(name),
         "changed_pixels": changed,
         "total_pixels": total,
@@ -297,21 +343,26 @@ def compare_view(name, base_path, head_path, outdir, min_percent=0.0, _keep=None
     # Both sides share one scale, so the panels and the mask line up.
     size = panel_size(base.size)
     if size != base.size:
-        base, head = base.resize(size, Image.LANCZOS), head.resize(size, Image.LANCZOS)
-        mask = shrink_mask(mask, size)
+        base_scaled = base.resize(size, Image.LANCZOS)
+        head_scaled = (head_norm if head_norm is not None and head is head_rgb
+                       and head_norm.size == size else head.resize(size, Image.LANCZOS))
+        mask_scaled = shrink_mask(mask, size)
+    else:
+        base_scaled, head_scaled, mask_scaled = base, head, mask
     comparison = stack(
         [
-            (("BEFORE  ·  baseline", (90, 96, 104)), base),
-            (("AFTER  ·  current capture", (32, 113, 62)), head),
-            ((f"CHANGED  ·  {pct:.2f}% of pixels", (176, 21, 92)), render_diff_panel(base, mask)),
+            (("BEFORE  ·  baseline", (90, 96, 104)), base_scaled),
+            (("AFTER  ·  current capture", (32, 113, 62)), head_scaled),
+            ((f"CHANGED  ·  {pct:.2f}% of pixels", (176, 21, 92)),
+             render_diff_panel(base_scaled, mask_scaled)),
         ],
-        base.width,
+        base_scaled.width,
     )
     out_path = outdir / f"{name}.png"
     comparison.save(out_path, optimize=True)
     result["image"] = out_path.name
     if _keep is not None:
-        _keep[name] = (mask, base_path, head_path)
+        _keep[name] = (mask_scaled, base_path, head_path)
     return result
 
 
@@ -425,11 +476,14 @@ def _best_offset(a, b, limit):
     at every offset, and then it has not moved along that axis at all.
     """
     best, best_score = 0, None
+    min_len = max(8, len(a) // 2)
     for offset in sorted(range(-limit, limit + 1), key=lambda o: (abs(o), o)):
-        pairs = [(a[i], b[i - offset]) for i in range(max(0, offset), min(len(a), len(b) + offset))]
-        if len(pairs) < max(8, len(a) // 2):
+        lo = max(0, offset)
+        hi = min(len(a), len(b) + offset)
+        count = hi - lo
+        if count < min_len:
             continue
-        score = sum(abs(x - y) for x, y in pairs) / len(pairs)
+        score = sum(abs(x - y) for x, y in zip(a[lo:hi], b[lo - offset:hi - offset])) / count
         if best_score is None or score < best_score - 0.01:
             best, best_score = offset, score
     return best
@@ -438,10 +492,13 @@ def _best_offset(a, b, limit):
 def _strong_changes(before, after):
     """How many pixels of two same-sized images differ by the noise threshold or more."""
     delta = ImageChops.difference(before, after)
-    channel_max = delta.split()[0]
-    for channel in delta.split()[1:]:
+    if delta.getbbox(alpha_only=False) is None:
+        return 0
+    channels = delta.split()
+    channel_max = channels[0]
+    for channel in channels[1:]:
         channel_max = ImageChops.lighter(channel_max, channel)
-    return channel_max.point(lambda v: 255 if v >= NOISE_THRESHOLD else 0).histogram()[255]
+    return channel_max.point(_LUT_NOISE).histogram()[255]
 
 
 def detect_shift(base, head, box, limit=8):
@@ -473,7 +530,7 @@ def detect_shift(base, head, box, limit=8):
         return None
     source = (inner[0] - dx, inner[1] - dy, inner[2] - dx, inner[3] - dy)
     moved = b.crop(source)
-    left = ImageChops.difference(h.crop(inner), moved).point(lambda v: 255 if v >= NOISE_THRESHOLD else 0)
+    left = ImageChops.difference(h.crop(inner), moved).point(_LUT_NOISE)
     if left.histogram()[255] > 0.002 * moved.width * moved.height:
         return None
     # The move has to account for most of what changed. A label added to a bar
@@ -502,13 +559,14 @@ def _change_box(box, frame, pad=12, min_size=(360, 40)):
     return (int(x0), int(y0), int(x1), int(y1))
 
 
-def render_change(base_path, head_path, frame, box, views, outdir, number, moved=None):
+def render_change(base_path, head_path, frame, box, views, outdir, number, moved=None,
+                  _images=None):
     """One picture of a change, cropped from the full-resolution captures.
 
     Small changes are shown at up to twice the scale of a full comparison so a
     one-pixel edge is visible, never more, so pictures stay comparable.
     """
-    base, head = _pad([Image.open(base_path).convert("RGB"), Image.open(head_path).convert("RGB")])
+    base, head = _images if _images is not None else _pad([_open_rgb(base_path), _open_rgb(head_path)])
     scale = base.width / frame[0] if frame[0] else 1.0
     x0, y0, x1, y1 = _change_box(box, frame)
     crop = (round(x0 * scale), round(y0 * scale), round(x1 * scale), round(y1 * scale))
@@ -569,8 +627,7 @@ def group_changes(kept, layout, outdir, dpr=1):
             if base is None:
                 # Moves are measured at full resolution: a 1px move is a
                 # fractional, resampled one once scaled to the panel width.
-                base, head = _pad([Image.open(base_path).convert("RGB"),
-                                   Image.open(head_path).convert("RGB")])
+                base, head = _pad([_open_rgb(base_path), _open_rgb(head_path)])
                 device = base.width / frame[0] if frame[0] else 1.0
             shift = detect_shift(base, head, tuple(round(v * device) for v in box),
                                  limit=max(8, round(4 * device)))
@@ -590,12 +647,18 @@ def group_changes(kept, layout, outdir, dpr=1):
     changes.sort(key=lambda c: (capture.CATEGORIES.index(c["category"]),
                                 capture.view_order(c["view"]), c["box"][1], c["box"][0]))
     records = []
+    cached_view, cached_images = None, None
     for number, change in enumerate(changes, 1):
-        _, base_path, head_path = kept[change["view"]]
+        view_name = change["view"]
+        _, base_path, head_path = kept[view_name]
+        if view_name != cached_view:
+            cached_images = _pad([_open_rgb(base_path), _open_rgb(head_path)])
+            cached_view = view_name
         frame = change["mask"].size
         moved = _moved_words(change["shift"], dpr) if change["shift"] else None
         image, size = render_change(base_path, head_path, frame, change["box"],
-                                    change["views"], outdir, number, moved)
+                                    change["views"], outdir, number, moved,
+                                    _images=cached_images)
         record = {"id": number, "category": change["category"], "view": change["view"],
                   "views": change["views"], "box": list(change["box"]), "frame": list(frame),
                   "image": image, "width": size[0], "height": size[1]}
@@ -687,25 +750,72 @@ def _run(base_dir, head_dir, out, platform, views=None, min_changed_percent=0.0)
         "only_in_head": sorted(set(head_shots) - set(base_shots)),
     }
 
-    kept = {}
-    for name in shared:
-        result = compare_view(name, base_shots[name], head_shots[name], out, minimum, kept)
-        summary["views"].append(result)
-        state = ("changed" if result["image"] else
-                 "below threshold" if result["changed_pixels"] else "identical")
-        print(f"  {name}: {state} ({result['percent']:.3f}%)", flush=True)
-
     # Always ship the head screenshots too, so a reviewer can see the whole UI
-    # even when a change is subtle or when nothing differs at all.
+    # even when a change is subtle or when nothing differs at all. Shared views
+    # write their normalised copy during compare_view to avoid decoding twice.
     full_dir = out / "full"
     full_dir.mkdir(exist_ok=True)
-    for name, path in head_shots.items():
-        normalise(Image.open(path)).save(full_dir / f"{name}.png", optimize=True)
+    kept = {}
+    workers = min(4, os.cpu_count() or 4)
+    if len(shared) > 1 and workers > 1:
+        def _run_one(name):
+            local_keep = {}
+            res = compare_view(name, base_shots[name], head_shots[name], out,
+                               minimum, local_keep, _full_dir=full_dir)
+            return name, res, local_keep.get(name)
+
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+        try:
+            for name, result, kept_entry in pool.map(_run_one, shared):
+                summary["views"].append(result)
+                if kept_entry is not None:
+                    kept[name] = kept_entry
+                state = ("changed" if result["image"] else
+                         "below threshold" if result["changed_pixels"] else "identical")
+                print(f"  {name}: {state} ({result['percent']:.3f}%)", flush=True)
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        else:
+            pool.shutdown(wait=True)
+    else:
+        for name in shared:
+            result = compare_view(name, base_shots[name], head_shots[name], out,
+                                  minimum, kept, _full_dir=full_dir)
+            summary["views"].append(result)
+            state = ("changed" if result["image"] else
+                     "below threshold" if result["changed_pixels"] else "identical")
+            print(f"  {name}: {state} ({result['percent']:.3f}%)", flush=True)
+
+    head_only = [(name, head_shots[name]) for name in summary["only_in_head"]]
+    if len(head_only) > 1 and workers > 1:
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+        try:
+            list(pool.map(
+                lambda pair: normalise(_open_rgb(pair[1])).save(
+                    full_dir / f"{pair[0]}.png", optimize=True),
+                head_only))
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        else:
+            pool.shutdown(wait=True)
+    else:
+        for name, path in head_only:
+            normalise(_open_rgb(path)).save(full_dir / f"{name}.png", optimize=True)
 
     summary["changed_views"] = [v for v in summary["views"] if v["image"]]
+    render_info = None
+    src = head_dir / "render-info.json"
+    if src.exists():
+        try:
+            render_info = json.loads(src.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"  note: could not read {src.name}: {exc}", flush=True)
+            render_info = None
     try:
-        dpr = float(json.loads((head_dir / "render-info.json").read_text(encoding="utf-8"))["dpr"]) or 1
-    except (OSError, ValueError, KeyError, TypeError):
+        dpr = float((render_info or {})["dpr"]) or 1
+    except (ValueError, KeyError, TypeError):
         dpr = 1
     summary["changes"] = group_changes(kept, _load_layout(head_dir), out, dpr)
     for view in summary["views"]:
@@ -728,9 +838,8 @@ def _run(base_dir, head_dir, out, platform, views=None, min_changed_percent=0.0)
     summary["any_change"] = bool(summary["changed_views"] or summary["only_in_head"]
                                  or summary["only_in_base"])
 
-    src = head_dir / "render-info.json"
-    if src.exists():
-        summary["render_info"] = json.loads(src.read_text(encoding="utf-8"))
+    if render_info is not None:
+        summary["render_info"] = render_info
 
     (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(f"\n{len(summary['changed_views'])} of {len(shared)} views changed on {platform}")

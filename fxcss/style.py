@@ -29,9 +29,13 @@ The layout rules every command follows:
 """
 
 import os
+import re
 import sys
 import textwrap
 from pathlib import Path
+
+_ANSI_RE = re.compile(r"\033\[[0-9;]*m")
+_FLAG_RE = re.compile(r"(--[\w-]+(?:=\S+)?)")
 
 _override = None
 
@@ -371,11 +375,11 @@ def check(state, text, detail=None, indent=2, on=None):
     if detail:
         # A sub-note like every other: dim, with any --flag in it bold, since
         # the flag is the part to type.
-        import re as _re
+        colour = colour_on() if on is None else on
         for line in wrap(detail, indent=indent + 2):
             line = muted(line, on=on)
-            if colour_on() if on is None else on:
-                line = _re.sub(r"(--[\w-]+(?:=\S+)?)", lambda m: "\033[22;1m" + m.group(1) + "\033[22;2m", line)
+            if colour:
+                line = _FLAG_RE.sub(lambda m: "\033[22;1m" + m.group(1) + "\033[22;2m", line)
             out.append(line)
     return out
 
@@ -535,8 +539,7 @@ def ask(question, choices=None, default=None, indent=2, on=None):
 
 
 def _visible(text):
-    import re
-    return re.sub(r"\033\[[0-9;]*m", "", text)
+    return _ANSI_RE.sub("", text)
 
 
 def dotted(items, indent=2, width=None, on=None):

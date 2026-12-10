@@ -22,15 +22,23 @@ they stay correct as Firefox changes:
 which is how you find what a new release changed before it reaches users.
 """
 
+import bisect
 import difflib
 import re
 import time
 from pathlib import Path
 
 from .style import plural as _pl
-COMMENT = re.compile(r"/\*.*?\*/", re.S)
-URLS = re.compile(r"url\([^)]*\)")
-STRINGS = re.compile(r"(['\"])(?:\\.|(?!\1).)*\1", re.S)
+COMMENT = re.compile(r"/\*.*?(?:\*/|\Z)", re.S)
+NON_NEWLINE = re.compile(r"[^\n]+")
+_D_STR = r'"[^"\\\n]*(?:\\.[^"\\\n]*)*(?:"|(?=\n)|\\?\Z)'
+_S_STR = r"'[^'\\\n]*(?:\\.[^'\\\n]*)*(?:'|(?=\n)|\\?\Z)"
+URLS = re.compile(r'(?i:url)\((?:\s*(?:' + _D_STR + '|' + _S_STR + r')\s*|[^()"\']*)\)')
+STRINGS = re.compile(_D_STR + "|" + _S_STR, re.S)
+_CLEAN_LINE = re.compile(
+    r'((?i:url)\((?:\s*(?:' + _D_STR + '|' + _S_STR + r')\s*|[^()"\']*)\))|'
+    + _D_STR + '|' + _S_STR + r'|\\.',
+)
 TOKEN = re.compile(r"(?<![\w-])([#.])([A-Za-z_][\w-]*)")
 HEXCOLOR = re.compile(r"^[0-9a-fA-F]+$")
 
@@ -107,6 +115,14 @@ def _reaches_devtools(functions):
     return False
 
 
+def _clean_line_match(match):
+    if match.group(1):
+        return "url()"
+    if match.group(0).startswith("\\"):
+        return match.group(0)
+    return "''"
+
+
 def _scoped_lines(blanked):
     """Yield (index, line, cleaned, scopes) for each line of a stylesheet.
 
@@ -122,7 +138,7 @@ def _scoped_lines(blanked):
     prelude = None
 
     for index, scanned in enumerate(blanked.splitlines()):
-        cleaned = STRINGS.sub("''", URLS.sub("url()", scanned))
+        cleaned = _CLEAN_LINE.sub(_clean_line_match, scanned)
 
         # Read the condition off `scanned`, where url() bodies survive.
         # It may run past the end of the line -- a long list of url()s is
@@ -155,7 +171,13 @@ def _looks_like_colour(kind, name):
     return kind == "#" and len(name) in (3, 4, 6, 8) and HEXCOLOR.match(name)
 
 
-def extract_tokens(theme: Path):
+def _blank_comments(text):
+    return COMMENT.sub(
+        lambda m: NON_NEWLINE.sub(lambda s: " " * len(s.group(0)), m.group(0)),
+        text)
+
+
+def extract_tokens(theme: Path, _inventory=None):
     """Map every id/class token in the theme to where it is written.
 
     Deliberately token-level rather than whole-selector: Firefox breaks themes
@@ -169,7 +191,8 @@ def extract_tokens(theme: Path):
     # pages; their selectors are never about the browser window, so they
     # are scoped out the way an @-moz-document block for another document
     # is, with the reason recorded so the report can say which it was.
-    scanned = inventory.scan(chrome) if chrome.is_dir() else None
+    scanned = _inventory if _inventory is not None else (
+        inventory.scan(chrome) if chrome.is_dir() else None)
     for path in sorted(chrome.rglob("*.css")):
         try:
             raw = path.read_text(encoding="utf-8", errors="replace")
@@ -182,16 +205,21 @@ def extract_tokens(theme: Path):
         # Blank comments across the whole file, not per line: a block comment
         # spans lines, and a selector named in prose is not a selector. Newlines
         # are preserved so reported line numbers still line up with the source.
-        blanked = COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), raw)
+        blanked = _blank_comments(raw)
         source_lines = raw.splitlines()
+        rel_str = str(path.relative_to(theme))
 
         # The @-moz-document blocks open on each line, so a rule scoped to a
         # document the live audit never opens can be told apart from a
         # global one.
+        last_scopes = None
+        scoped_out = False
         for index, _, cleaned, scopes in _scoped_lines(blanked):
             # One enclosing block that excludes the audited window is enough:
             # the rule can never apply there, whatever the outer blocks say.
-            scoped_out = any(not _scope_covers(functions) for functions in scopes)
+            if scopes != last_scopes:
+                scoped_out = any(not _scope_covers(functions) for functions in scopes)
+                last_scopes = list(scopes)
 
             # Skip declaration-only lines so a property value cannot be
             # mistaken for a selector -- but only for token extraction:
@@ -200,7 +228,7 @@ def extract_tokens(theme: Path):
             declaration_only = ("{" not in cleaned
                                 and ";" in cleaned and ":" in cleaned)
 
-            if not declaration_only:
+            if not declaration_only and ("#" in cleaned or "." in cleaned):
                 for kind, name in TOKEN.findall(cleaned):
                     if _looks_like_colour(kind, name):
                         continue
@@ -208,7 +236,7 @@ def extract_tokens(theme: Path):
                     if token in SPECIFICITY_HACKS:
                         continue
                     found.setdefault(token, []).append({
-                        "file": str(path.relative_to(theme)),
+                        "file": rel_str,
                         "line": index + 1,
                         "text": source_lines[index].rstrip(),
                         "scoped_out": scoped_out or content_only,
@@ -388,7 +416,8 @@ def _markup_home(pack, kind, name):
     return where.rsplit("/", 1)[-1] if where else None
 
 
-def suggest(token, dom, pack=None, scoped_out=False, document=None):
+def suggest(token, dom, pack=None, scoped_out=False, document=None,
+            _sorted_pools=None):
     """Infer a replacement for a token that matches nothing.
 
     `document` says why a use is scoped out: "content" for a rule that
@@ -449,7 +478,13 @@ def suggest(token, dom, pack=None, scoped_out=False, document=None):
                     "reason": f"not in any live state, but shipped in {source}"}
 
     # A near-miss in the same namespace: usually a typo, or a suffix change.
-    pool = sorted(ids if kind == "#" else classes)
+    if _sorted_pools is not None:
+        sorted_ids, sorted_classes = _sorted_pools
+        pool = sorted_ids if kind == "#" else sorted_classes
+        other = sorted_classes if kind == "#" else sorted_ids
+    else:
+        pool = sorted(ids if kind == "#" else classes)
+        other = sorted(classes if kind == "#" else ids)
     close = [c for c in difflib.get_close_matches(name, pool, n=4, cutoff=0.80)
              if _is_near_miss(name, c)][:1]
     if close:
@@ -458,7 +493,6 @@ def suggest(token, dom, pack=None, scoped_out=False, document=None):
                 "replacement_home": _markup_home(pack, kind, close[0])}
 
     # Same name in the other namespace but only as a near-miss.
-    other = sorted(classes if kind == "#" else ids)
     close = [c for c in difflib.get_close_matches(name, other, n=4, cutoff=0.80)
              if _is_near_miss(name, c)][:1]
     if close:
@@ -471,14 +505,16 @@ def suggest(token, dom, pack=None, scoped_out=False, document=None):
             "reason": "no similar element found in any state fxcss could produce"}
 
 
-def audit(session, theme: Path, verbose=True, pack=None, progress=None):
-    tokens = extract_tokens(theme)
+def audit(session, theme: Path, verbose=True, pack=None, progress=None,
+          _inventory=None):
+    tokens = extract_tokens(theme, _inventory=_inventory)
     if verbose and not progress:
         print(f"  {len(tokens)} distinct id/class tokens in the theme", flush=True)
         print("  collecting live elements:", flush=True)
     dom = collect_dom(session, verbose=verbose, progress=progress)
 
     live = {"#" + i for i in dom["ids"]} | {"." + c for c in dom["classes"]}
+    sorted_pools = (sorted(dom["ids"]), sorted(dom["classes"]))
     findings = []
     for token, uses in sorted(tokens.items()):
         if token in live:
@@ -496,7 +532,7 @@ def audit(session, theme: Path, verbose=True, pack=None, progress=None):
                      if bool(use.get("scoped_out")) is scoped_out
                      and (use.get("document") or "chrome") == document]
             info = suggest(token, dom, pack=pack, scoped_out=scoped_out,
-                           document=document)
+                           document=document, _sorted_pools=sorted_pools)
             info.update({"token": token, "uses": group})
             findings.append(info)
 
@@ -567,16 +603,37 @@ def _mark_duplicate_patches(result, theme):
         for use in finding["uses"]:
             use.pop("patch_note", None)
             by_file.setdefault(use["file"], []).append(use)
+        pattern = re.compile(r"(?<![\w-])" + re.escape(finding["token"]) + r"(?![\w-])")
         for rel, uses in by_file.items():
             if rel not in sources:
                 source = (theme / rel).read_text(encoding="utf-8", errors="replace")
-                sources[rel] = (source, list(_selector_lists(source)))
+                breaks = [m.start() for m in re.finditer("\n", source)]
+                groups = []
+                for spans in _selector_lists(source):
+                    keys = [_selector_key(source[s:e]) for s, e in spans]
+                    span_lines = []
+                    for s, e in spans:
+                        while s < e and source[s].isspace():
+                            s += 1
+                        while e > s and source[e - 1].isspace():
+                            e -= 1
+                        span_lines.append((
+                            s, e,
+                            bisect.bisect_left(breaks, s) + 1,
+                            bisect.bisect_left(breaks, e) + 1,
+                        ))
+                    groups.append((span_lines, keys, span_lines[0][2], span_lines[-1][3]))
+                sources[rel] = (source, groups)
             source, groups = sources[rel]
-            for spans in groups:
-                keys = [_selector_key(source[start:end]) for start, end in spans]
-                for index, (start, end) in enumerate(spans):
-                    first_line = source.count("\n", 0, start) + 1
-                    last_line = source.count("\n", 0, end) + 1
+            min_line = min(u["line"] for u in uses)
+            max_line = max(u["line"] for u in uses)
+            replacement = finding["replacement"]
+            for span_lines, keys, g_first, g_last in groups:
+                if g_last < min_line or g_first > max_line:
+                    continue
+                for index, (start, end, first_line, last_line) in enumerate(span_lines):
+                    if last_line < min_line or first_line > max_line:
+                        continue
                     affected = [use for use in uses if first_line <= use["line"] <= last_line]
                     if not affected:
                         continue
@@ -584,8 +641,7 @@ def _mark_duplicate_patches(result, theme):
                     for use in affected:
                         offset = use["line"] - first_line
                         if offset < len(lines):
-                            lines[offset] = replace_in_line(
-                                lines[offset], finding["token"], finding["replacement"])
+                            lines[offset] = pattern.sub(lambda _m: replacement, lines[offset])
                     candidate = _selector_key("".join(lines))
                     if candidate != keys[index] and candidate in keys[:index] + keys[index + 1:]:
                         for use in affected:
@@ -853,9 +909,17 @@ def custom_properties(paths):
     defined, used, kept, devtools = {}, {}, set(), set()
     for path in paths:
         text = path.read_text(encoding="utf-8", errors="replace")
-        blanked = COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+        blanked = _blank_comments(text)
         raw_lines = text.splitlines()
+        last_scopes = None
+        in_devtools = False
         for index, line, _, scopes in _scoped_lines(blanked):
+            if scopes != last_scopes:
+                in_devtools = bool(scopes) and all(
+                    _reaches_devtools(functions) for functions in scopes)
+                last_scopes = list(scopes)
+            if "--" not in line:
+                continue
             number = index + 1
             names = PROP_DEF.findall(line)
             for name in names:
@@ -865,7 +929,7 @@ def custom_properties(paths):
             uses = PROP_USE.findall(line)
             for name in uses:
                 used.setdefault(name, []).append((path, number))
-            if scopes and all(_reaches_devtools(functions) for functions in scopes):
+            if in_devtools:
                 devtools.update(names, uses)
     return defined, used, kept, devtools
 
@@ -879,10 +943,10 @@ const found = [];
 // Custom properties can be declared on any element, not only :root, so probe
 // the whole document. The remaining set shrinks as names are resolved, so this
 // stays cheap in practice.
-for (const el of [doc.documentElement, ...doc.querySelectorAll("*")]) {
+for (const el of doc.querySelectorAll("*")) {
   if (!remaining.size) { break; }
   const cs = win.getComputedStyle(el);
-  for (const name of [...remaining]) {
+  for (const name of remaining) {
     if (cs.getPropertyValue(name).trim() !== "") {
       found.push(name);
       remaining.delete(name);
@@ -900,14 +964,14 @@ def probe_properties(session, names):
     return set(session.m.script(PROBE_PROPERTIES, [sorted(names)]))
 
 
-def collect_unused(theme: Path):
+def collect_unused(theme: Path, _inventory=None):
     """The parts that need no browser: reachability and property bookkeeping."""
     from . import inventory
     chrome = theme / "chrome"
     if not chrome.is_dir():
         return None
 
-    found = inventory.scan(chrome)
+    found = _inventory if _inventory is not None else inventory.scan(chrome)
     reachable = {(chrome / relative).resolve() for relative in found["sheets"]}
     orphans, optional = [], []
     for sheet in sorted(chrome.rglob("*.css")):
@@ -1019,12 +1083,15 @@ def classify_unused(static, firefox_knows, pack=None):
                 "file": str(location),
                 "line": places[name][0][1]}
 
+    pool_cache = {}
+
     def _suggest(item, provided=False):
         if pack:
             from . import omni
             suggest = omni.suggest_provided if provided else omni.suggest_property
             item["suggestion"] = suggest(item["name"], pack,
-                                         devtools=item["name"] in scoped)
+                                         devtools=item["name"] in scoped,
+                                         _cache=pool_cache)
         return item
 
     devtools_properties = []

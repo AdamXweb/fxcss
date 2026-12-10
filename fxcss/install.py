@@ -505,9 +505,13 @@ def safe_theme_path(theme_root, relative):
 # parenthesis; Firefox reads `user_pref ("x", 1);` as readily as the usual form.
 # Default-branch and AutoConfig directives do not set user preferences in
 # a profile's user.js. Only advertise the declarations Firefox reads there.
-PREF_STRING = r'"(?:\\.|[^"\\])*"' + "|" + r"'(?:\\.|[^'\\])*'"
+PREF_STRING = r'"[^"\\\n]*(?:\\.[^"\\\n]*)*"' + "|" + r"'[^'\\\n]*(?:\\.[^'\\\n]*)*'"
+_PREF_SKIP_STRING = (
+    r'"[^"\\\n]*(?:\\.[^"\\\n]*)*(?:"|(?=\n)|\\?\Z)'
+    + "|" + r"'[^'\\\n]*(?:\\.[^'\\\n]*)*(?:'|(?=\n)|\\?\Z)"
+)
 PREF_NAME_RE = re.compile(
-    rf"(?:^|(?<=;))[^\S\n]*user_pref\s*\(\s*(?P<name>{PREF_STRING})|(?:{PREF_STRING})",
+    rf"(?:^|(?<=;))[^\S\n]*user_pref\s*\(\s*(?P<name>{PREF_STRING})|(?:{_PREF_SKIP_STRING})",
     re.M | re.S)
 
 
@@ -536,7 +540,7 @@ def _printable(text):
 
 
 PREF_COMMENTS_OR_STRINGS = re.compile(
-    rf"(?P<comment>/\*.*?(?:\*/|\Z)|//[^\n]*|\#[^\n]*)|(?:{PREF_STRING})", re.S)
+    rf"(?P<comment>/\*.*?(?:\*/|\Z)|//[^\n]*|\#[^\n]*)|(?:{_PREF_SKIP_STRING})", re.S)
 
 
 def _strip_js_comments(text):
@@ -652,6 +656,29 @@ def _copy_sheet_dependencies(sheet, dest, chrome, source_root, budget):
     return notes
 
 
+def _variant_destinations(chrome_dir):
+    """Map lowercase stylesheet filename -> first in-tree @import destination."""
+    chrome_dir = Path(chrome_dir)
+    root = chrome_dir.resolve()
+    found = {}
+    for css in sorted(chrome_dir.rglob("*.css")):
+        text = css.read_text(encoding="utf-8", errors="replace")
+        for kind, target in css_references(text):
+            target = _local_reference(target)
+            if kind != "import" or not target:
+                continue
+            name = target.rsplit("/", 1)[-1].lower()
+            if name in found:
+                continue
+            try:
+                dest = (css.parent / target).resolve()
+                rel = dest.relative_to(root)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            found[name] = chrome_dir / rel
+    return found
+
+
 def variant_destination(chrome_dir, filename):
     """Where an optional sheet belongs inside an installed chrome/ tree.
 
@@ -663,25 +690,7 @@ def variant_destination(chrome_dir, filename):
     or when the import points outside chrome/ (an @import cannot be allowed
     to direct a write elsewhere in the profile).
     """
-    chrome_dir = Path(chrome_dir)
-    root = chrome_dir.resolve()
-    needle = filename.lower()
-    for css in sorted(chrome_dir.rglob("*.css")):
-        text = css.read_text(encoding="utf-8", errors="replace")
-        for kind, target in css_references(text):
-            target = _local_reference(target)
-            if kind != "import" or not target:
-                continue
-            if not (target.lower().endswith("/" + needle)
-                    or target.lower() == needle):
-                continue
-            dest = (css.parent / target).resolve()
-            try:
-                dest.relative_to(root)
-            except ValueError:
-                continue
-            return chrome_dir / dest.relative_to(root)
-    return None
+    return _variant_destinations(chrome_dir).get(filename.lower())
 
 
 # --- describing what got installed ------------------------------------------
@@ -734,7 +743,7 @@ def _digest(path):
         return None
 
 
-def local_changes(profile, manifest=None):
+def local_changes(profile, manifest=None, moved=None):
     """Every file that differs from the version the manifest names.
 
     Two ways a file can get there. It was edited after fxcss installed it --
@@ -748,7 +757,7 @@ def local_changes(profile, manifest=None):
     """
     profile = Path(profile)
     manifest = read_manifest(profile) if manifest is None else manifest
-    moved = drift(profile, manifest)
+    moved = drift(profile, manifest) if moved is None else moved
     changed = set(moved["modified"])
     adopted = (manifest or {}).get("adopted")
     if isinstance(adopted, dict):
@@ -817,7 +826,7 @@ def drift(profile, manifest=None):
     return result
 
 
-def user_additions(profile, manifest=None):
+def user_additions(profile, manifest=None, moved=None):
     """Files the person added to a managed chrome/ since fxcss wrote it.
 
     Returns {"files": [relative paths], "skipped": [relative paths]} where
@@ -832,8 +841,9 @@ def user_additions(profile, manifest=None):
     manifest = read_manifest(profile) if manifest is None else manifest
     if not manifest:
         return {"files": [], "skipped": []}
+    moved = drift(profile, manifest) if moved is None else moved
     files, skipped = [], []
-    for relative in drift(profile, manifest)["extra"]:
+    for relative in moved["extra"]:
         parts = Path(relative).parts
         path = profile.joinpath(*parts)
         if ".git" in parts or path.is_symlink() or not path.is_file():
@@ -861,9 +871,10 @@ def preservation_plan(profile, additions, staged_chrome):
         parts = Path(relative).parts[1:]  # drop the leading "chrome"
         staged = staged_chrome.joinpath(*parts)
         if staged.is_file():
-            if staged.read_bytes() == profile.joinpath(*Path(relative).parts).read_bytes():
+            staged_bytes = staged.read_bytes()
+            if staged_bytes == profile.joinpath(*Path(relative).parts).read_bytes():
                 plan["identical"].append(relative)
-            elif _digest(staged) in PLACEHOLDER_DIGESTS:
+            elif hashlib.sha256(staged_bytes).hexdigest() in PLACEHOLDER_DIGESTS:
                 plan["carry"].append(relative)
             else:
                 plan["collisions"].append(relative)
@@ -1010,22 +1021,27 @@ def _prepare_chrome(theme_root, chrome, sheets, notes=None, repo_root=None):
     # Allocate from the pristine tree, before a selected option's own imports
     # can be mistaken for a native slot for the next option.
     sheets = list(dict.fromkeys(Path(sheet) for sheet in sheets))
+    source_chrome = (Path(theme_root) / "chrome").resolve()
+    resolved_repo = Path(repo_root).resolve() if repo_root is not None else None
+    variant_slots = None
     destinations = []
     for sheet in sheets:
+        resolved_sheet = sheet.resolve()
         source_root = _sheet_source_root(theme_root, sheet)
-        if repo_root is not None and _inside(sheet.resolve(), Path(repo_root).resolve()):
-            source_root = Path(repo_root).resolve()
-        source_chrome = (Path(theme_root) / "chrome").resolve()
-        if _inside(sheet.resolve(), source_chrome):
-            dest = chrome / sheet.resolve().relative_to(source_chrome)
+        if resolved_repo is not None and _inside(resolved_sheet, resolved_repo):
+            source_root = resolved_repo
+        if _inside(resolved_sheet, source_chrome):
+            dest = chrome / resolved_sheet.relative_to(source_chrome)
             extra_imports.append(quote(dest.relative_to(chrome).as_posix()))
         else:
-            dest = variant_destination(chrome, sheet.name)
+            if variant_slots is None:
+                variant_slots = _variant_destinations(chrome)
+            dest = variant_slots.get(sheet.name.lower())
         if dest is None:
             if len(sheets) > 1:
                 # Independent option trees retain ../ dependencies without
                 # borrowing a sibling option's asset with the same filename.
-                relative = sheet.resolve().relative_to(source_root)
+                relative = resolved_sheet.relative_to(source_root)
                 key = hashlib.sha256(relative.as_posix().encode()).hexdigest()[:16]
                 dest = chrome / "fxcss-options" / key / relative
             else:

@@ -65,14 +65,18 @@ def pack_paths(firefox):
     return found
 
 
-def read_entries(path):
+def read_entries(path, suffixes=None):
     """Yield (name, content) for each archive entry, walking local headers.
+
+    When `suffixes` is given, entries whose names do not end with any of those
+    suffixes are skipped without decompressing their payloads.
 
     Tolerant by construction: an entry that fails to decompress yields empty
     bytes rather than aborting the walk, because one bad entry should not
     cost the corpus the other few thousand.
     """
     data = Path(path).read_bytes()
+    view = memoryview(data)
     pos = 0
     while True:
         pos = data.find(b"PK\x03\x04", pos)
@@ -85,9 +89,13 @@ def read_entries(path):
             return
         name = data[pos + 30:pos + 30 + nlen].decode("utf-8", "replace")
         start = pos + 30 + nlen + elen
-        raw = data[start:start + csize]
+        next_pos = max(start + csize, pos + 4)
+        if suffixes is not None and not name.endswith(suffixes):
+            pos = next_pos
+            continue
+        raw = view[start:start + csize]
         if method == 0:
-            content = raw
+            content = bytes(raw)
         elif method == 8:
             try:
                 content = zlib.decompressobj(-15).decompress(raw)
@@ -96,7 +104,7 @@ def read_entries(path):
         else:
             content = b""
         yield name, content
-        pos = start + max(csize, 1)
+        pos = next_pos
 
 
 def scan(firefox):
@@ -122,28 +130,40 @@ def scan(firefox):
     browser, devtools = ({}, set()), ({}, set())
     for pack in paths:
         label = Path(pack).name
-        for name, content in read_entries(pack):
+        for name, content in read_entries(pack, suffixes=TEXT_SUFFIXES):
             where = f"{label}!{name}"
             consumed, declared = (devtools if name.startswith(DEVTOOLS_ENTRY)
                                   else browser)
             if name.endswith(".css"):
+                if b"--" not in content:
+                    continue
                 text = content.decode("utf-8", "replace")
                 for prop in CSS_VAR_USE.findall(text):
                     consumed.setdefault(prop, where)
                 declared.update(CSS_VAR_DEF.findall(text))
             elif name.endswith(SCRIPT_SUFFIXES):
+                if b"--" not in content:
+                    continue
                 text = content.decode("utf-8", "replace")
                 for prop in JS_VAR.findall(text):
                     consumed.setdefault(prop, where)
             elif name.endswith(MARKUP_SUFFIXES):
+                has_prop = b"--" in content
+                has_id = b'id="' in content
+                has_cls = b'class="' in content
+                if not (has_prop or has_id or has_cls):
+                    continue
                 text = content.decode("utf-8", "replace")
-                for prop in CSS_VAR_USE.findall(text):
-                    consumed.setdefault(prop, where)
-                for value in ID_ATTR.findall(text):
-                    ids.setdefault(value, where)
-                for value in CLASS_ATTR.findall(text):
-                    for cls in value.split():
-                        classes.setdefault(cls, where)
+                if has_prop:
+                    for prop in CSS_VAR_USE.findall(text):
+                        consumed.setdefault(prop, where)
+                if has_id:
+                    for value in ID_ATTR.findall(text):
+                        ids.setdefault(value, where)
+                if has_cls:
+                    for value in CLASS_ATTR.findall(text):
+                        for cls in value.split():
+                            classes.setdefault(cls, where)
     return {"paths": paths, "consumed": browser[0], "declared": browser[1],
             "devtools_consumed": devtools[0], "devtools_declared": devtools[1],
             "ids": ids, "classes": classes}
@@ -155,8 +175,14 @@ def scan(firefox):
 # CSS_VAR_USE above: a name wrongly counted as present only hides a warning,
 # while one wrongly counted as missing would accuse a working rule.
 SELECTOR_NAME = re.compile(r"(?<![\w-])([#.])([A-Za-z_][\w-]*)")
-CSS_NOISE = re.compile(r"/\*.*?\*/|url\([^)]*\)|(['\"])(?:\\.|(?!\1).)*\1", re.S)
-JS_STRING = re.compile(r"""(["'`])((?:\\.|(?!\1)[^\\\n])*)\1""")
+_D_STR = r'"[^"\\\n]*(?:\\.[^"\\\n]*)*(?:"|(?=\n)|\\?\Z)'
+_S_STR = r"'[^'\\\n]*(?:\\.[^'\\\n]*)*(?:'|(?=\n)|\\?\Z)"
+CSS_NOISE = re.compile(
+    r'/\*.*?(?:\*/|\Z)|(?i:url)\((?:\s*(?:' + _D_STR + '|' + _S_STR + r')\s*|[^()"\']*)\)|'
+    + _D_STR + '|' + _S_STR,
+    re.S)
+JS_STRING = re.compile(
+    r'"[^"\\\n]*(?:\\.[^"\\\n]*)*"|\'[^\'\\\n]*(?:\\.[^\'\\\n]*)*\'|`[^`\\\n]*(?:\\.[^`\\\n]*)*`')
 JS_ID = re.compile(r"""getElementById\(\s*["'`]([A-Za-z_][\w-]*)""")
 JS_CLASS_CALL = re.compile(r"""classList\.(?:add|remove|toggle|contains|replace)\(([^)]*)\)""")
 JS_SET_ATTR = re.compile(r"""setAttribute\(\s*["'](id|class)["']\s*,\s*["'`]([^"'`]*)""")
@@ -164,6 +190,24 @@ JS_ASSIGN = re.compile(r"""\.(id|className)\s*=\s*["'`]([^"'`]*)""")
 PROPERTY_NAME = re.compile(r"(?<![\w-])(--[A-Za-z_][\w-]*)")
 NAME = re.compile(r"[A-Za-z_][\w-]*")
 TEXT_SUFFIXES = (".css",) + SCRIPT_SUFFIXES + MARKUP_SUFFIXES
+
+# Literal-prefix variants let Python's regex engine use C fast-prefix scanning
+# over ~80 MB of shipped chrome, checking the word/dash boundary only on hits.
+_PROP_FAST = re.compile(r"--[A-Za-z_][\w-]*")
+_ID_FAST = re.compile(r'id="([A-Za-z_][\w-]*)"')
+_CLASS_FAST = re.compile(r'class="([^"]+)"')
+_SEL_FAST = re.compile(r"([#.])([A-Za-z_][\w-]*)")
+
+
+def _is_word_or_dash(ch):
+    return ch == "-" or ch == "_" or ch.isalnum()
+
+
+def _scan_selectors(text, ids, classes):
+    for match in _SEL_FAST.finditer(text):
+        pos = match.start()
+        if pos == 0 or not _is_word_or_dash(text[pos - 1]):
+            (ids if match.group(1) == "#" else classes).add(match.group(2))
 
 
 def chrome_names(paths):
@@ -176,29 +220,42 @@ def chrome_names(paths):
     """
     ids, classes, properties = set(), set(), set()
     for pack in paths:
-        for name, content in read_entries(pack):
-            if not name.endswith(TEXT_SUFFIXES):
-                continue
+        for name, content in read_entries(pack, suffixes=TEXT_SUFFIXES):
             text = content.decode("utf-8", "replace")
-            properties.update(PROPERTY_NAME.findall(text))
-            ids.update(ID_ATTR.findall(text))
-            for value in CLASS_ATTR.findall(text):
-                classes.update(NAME.findall(value))
+            if "--" in text:
+                for match in _PROP_FAST.finditer(text):
+                    pos = match.start()
+                    if pos == 0 or not _is_word_or_dash(text[pos - 1]):
+                        properties.add(match.group(0))
+            if 'id="' in text:
+                for match in _ID_FAST.finditer(text):
+                    pos = match.start()
+                    if pos == 0 or not (text[pos - 1].isalnum() or text[pos - 1] == "_"):
+                        ids.add(match.group(1))
+            if 'class="' in text:
+                for match in _CLASS_FAST.finditer(text):
+                    pos = match.start()
+                    if pos == 0 or not (text[pos - 1].isalnum() or text[pos - 1] == "_"):
+                        classes.update(NAME.findall(match.group(1)))
             if name.endswith(".css"):
-                selectors = [CSS_NOISE.sub(" ", text)]
+                _scan_selectors(CSS_NOISE.sub(" ", text), ids, classes)
             elif name.endswith(SCRIPT_SUFFIXES):
-                selectors = [m.group(2) for m in JS_STRING.finditer(text)]
-                ids.update(JS_ID.findall(text))
-                for args in JS_CLASS_CALL.findall(text):
-                    for _, value in JS_STRING.findall(args):
-                        classes.update(NAME.findall(value))
-                for kind, value in JS_SET_ATTR.findall(text) + JS_ASSIGN.findall(text):
-                    (ids if kind == "id" else classes).update(NAME.findall(value))
-            else:
-                selectors = []
-            for chunk in selectors:
-                for kind, value in SELECTOR_NAME.findall(chunk):
-                    (ids if kind == "#" else classes).add(value)
+                chunks = [s[1:-1] for s in JS_STRING.findall(text)
+                          if "#" in s or "." in s]
+                if chunks:
+                    _scan_selectors(" ".join(chunks), ids, classes)
+                if "getElementById(" in text:
+                    ids.update(JS_ID.findall(text))
+                if "classList." in text:
+                    for args in JS_CLASS_CALL.findall(text):
+                        for string in JS_STRING.findall(args):
+                            classes.update(NAME.findall(string[1:-1]))
+                if "setAttribute(" in text:
+                    for kind, value in JS_SET_ATTR.findall(text):
+                        (ids if kind == "id" else classes).update(NAME.findall(value))
+                if ".id" in text or ".className" in text:
+                    for kind, value in JS_ASSIGN.findall(text):
+                        (ids if kind == "id" else classes).update(NAME.findall(value))
     return {"ids": ids, "classes": classes, "properties": properties}
 
 
@@ -237,8 +294,17 @@ def _is_reworded_property(name, candidate):
     return not old - new and sum((new - old).values()) <= 1
 
 
-def _reworded(name, pool):
-    matches = [c for c in pool if _is_reworded_property(name, c)]
+def _reworded(name, pool, by_lead=None):
+    if by_lead is not None:
+        old_words = _words(name)
+        old_counts = Counter(old_words)
+        matches = [
+            c for c, _, new_counts in by_lead.get(old_words[0], ())
+            if c != name and not (old_counts - new_counts)
+            and sum((new_counts - old_counts).values()) <= 1
+        ]
+    else:
+        matches = [c for c in pool if _is_reworded_property(name, c)]
     # A pure reorder before an added word, then the closest spelling.
     matches.sort(key=lambda c: (
         len(_words(c)),
@@ -253,23 +319,39 @@ def _pool(pack, key, devtools):
     return sorted(pool)
 
 
-def suggest_property(name, pack, devtools=False):
+def _index_pool(pack, key, devtools, cache=None):
+    cache_key = (key, bool(devtools))
+    if cache is not None and cache_key in cache:
+        return cache[cache_key]
+    pool = _pool(pack, key, devtools)
+    by_lead = {}
+    for candidate in pool:
+        words = _words(candidate)
+        by_lead.setdefault(words[0], []).append((candidate, len(words), Counter(words)))
+    entry = (pool, by_lead)
+    if cache is not None:
+        cache[cache_key] = entry
+    return entry
+
+
+def suggest_property(name, pack, devtools=False, _cache=None):
     """The consumed property this dead one was probably renamed to, if any.
 
     `devtools` adds DevTools' readers to the pool, for a name the theme sets
     where DevTools documents can see it.
     """
-    pool = _pool(pack, "consumed", devtools)
+    pool, by_lead = _index_pool(pack, "consumed", devtools, _cache)
     close = [c for c in difflib.get_close_matches(name, pool, n=4, cutoff=0.80)
              if _is_near_miss_property(name, c)]
-    return close[0] if close else _reworded(name, pool)
+    return close[0] if close else _reworded(name, pool, by_lead)
 
 
-def suggest_provided(name, pack, devtools=False):
+def suggest_provided(name, pack, devtools=False, _cache=None):
     """The declared property this undefined one was probably renamed to.
 
     Rewordings only. A theme reading a name Firefox stopped providing has
     almost always met a rename, and character distance there mostly finds
     strangers: `--urlbar-width` is three letters from `--bar-width`.
     """
-    return _reworded(name, _pool(pack, "declared", devtools))
+    pool, by_lead = _index_pool(pack, "declared", devtools, _cache)
+    return _reworded(name, pool, by_lead)
