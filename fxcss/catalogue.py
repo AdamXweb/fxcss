@@ -161,6 +161,37 @@ def crop(overview: Image.Image, rect, dpr, pad=8):
     return piece
 
 
+def _preload_css(repo: Path):
+    """Read every stylesheet under chrome/ once so all landmarks share one scan."""
+    loaded = []
+    chrome = repo / "chrome"
+    if not chrome.is_dir():
+        return loaded
+    for path in sorted(chrome.rglob("*.css")):
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        rel = str(path.relative_to(repo))
+        filtered = [(n, line, line.strip()[:160]) for n, line in enumerate(lines, 1)
+                    if line.strip() and not line.strip().startswith("/*")]
+        loaded.append((rel, filtered))
+    return loaded
+
+
+def _references_in(loaded_css, selector: str):
+    token = selector.lstrip(".#[").split("[")[0].split(">")[0].strip()
+    if not token:
+        return []
+    pattern = re.compile(r"(?<![\w-])[.#]?" + re.escape(token) + r"(?![\w-])")
+    hits = []
+    for rel, lines in loaded_css:
+        for n, line, stripped in lines:
+            if token in line and pattern.search(line):
+                hits.append({"file": rel, "line": n, "text": stripped})
+    return hits
+
+
 def build(session, repo: Path, outdir: Path, self_contained=False):
     from . import core
 
@@ -175,12 +206,19 @@ def build(session, repo: Path, outdir: Path, self_contained=False):
     # A tab playing audio and a container tab, so their landmarks exist to
     # be measured. Both degrade gracefully on a Firefox that lacks them.
     session.m.script(core.OPEN_AUDIO_TAB, [session.urls["audio.html"]])
-    time.sleep(4.0)
+    time.sleep(1.5)
+    for _ in range(2):
+        session.m.script(core.SET_AUDIO_STATE, [False])
+        time.sleep(0.8)
+        state = session.m.script(core.AUDIO_STATE) or {}
+        if state.get("playing") and state.get("muted") is False:
+            break
     session.m.script(core.CONTAINER_TABS, [session.urls["docs.html"]])
     time.sleep(2.5)
 
     info = session.info()
     dpr = info["dpr"]
+    loaded_css = _preload_css(repo)
 
     entries = {}
     for mode in ("light", "dark"):
@@ -190,35 +228,38 @@ def build(session, repo: Path, outdir: Path, self_contained=False):
         mode_dir.mkdir(exist_ok=True)
 
         import io
-        overview = Image.open(io.BytesIO(session.m.screenshot()))
-        resolved = session.m.script(
-            RESOLVE, [[[l[1], l[2]] for l in LANDMARKS], COMPUTED_PROPS])
-        by_slug = {r["slug"]: r for r in resolved}
+        with Image.open(io.BytesIO(session.m.screenshot())) as overview:
+            overview.load()
+            resolved = session.m.script(
+                RESOLVE, [[[l[1], l[2]] for l in LANDMARKS], COMPUTED_PROPS])
+            by_slug = {r["slug"]: r for r in resolved}
 
-        ordered = [by_slug[l[1]] for l in LANDMARKS if l[1] in by_slug]
-        annotate(overview, ordered, dpr).save(mode_dir / "overview.png", optimize=True)
+            ordered = [by_slug[l[1]] for l in LANDMARKS if l[1] in by_slug]
+            annotate(overview, ordered, dpr).save(mode_dir / "overview.png", optimize=True)
 
-        for area, slug, selector, name, desc in LANDMARKS:
-            item = by_slug.get(slug, {"slug": slug, "found": False})
-            entry = entries.setdefault(slug, {
-                "area": area, "slug": slug, "selector": selector,
-                "name": name, "description": desc,
-                "references": css_references(repo, selector),
-                "modes": {},
-            })
-            shot = None
-            if item.get("visible"):
-                piece = crop(overview, item["rect"], dpr)
-                if piece:
-                    shot = f"{mode}/{slug}.png"
-                    piece.save(mode_dir / f"{slug}.png", optimize=True)
-            entry["modes"][mode] = {
-                "found": item.get("found", False),
-                "visible": item.get("visible", False),
-                "styles": item.get("styles", {}),
-                "shot": shot,
-                "tag": item.get("tag"),
-            }
+            for area, slug, selector, name, desc in LANDMARKS:
+                item = by_slug.get(slug, {"slug": slug, "found": False})
+                entry = entries.get(slug)
+                if entry is None:
+                    entry = entries[slug] = {
+                        "area": area, "slug": slug, "selector": selector,
+                        "name": name, "description": desc,
+                        "references": _references_in(loaded_css, selector),
+                        "modes": {},
+                    }
+                shot = None
+                if item.get("visible"):
+                    piece = crop(overview, item["rect"], dpr)
+                    if piece:
+                        shot = f"{mode}/{slug}.png"
+                        piece.save(mode_dir / f"{slug}.png", optimize=True)
+                entry["modes"][mode] = {
+                    "found": item.get("found", False),
+                    "visible": item.get("visible", False),
+                    "styles": item.get("styles", {}),
+                    "shot": shot,
+                    "tag": item.get("tag"),
+                }
         print(f"  {mode}: {sum(1 for r in resolved if r.get('visible'))}"
               f"/{len(LANDMARKS)} landmarks visible", flush=True)
 

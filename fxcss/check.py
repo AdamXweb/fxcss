@@ -238,7 +238,7 @@ def update_baseline(baseline, captures):
     """Stage a complete update and restore the previous baseline if activation fails."""
     if baseline.exists() and any(baseline.iterdir()):
         marker = baseline / BASELINE_MARKER
-        data = json.loads(marker.read_text()) if marker.is_file() else None
+        data = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else None
         if not isinstance(data, dict) or data.get("format") != 1:
             raise ValueError(f"refusing to replace an unmanaged baseline: {baseline}")
     baseline.parent.mkdir(parents=True, exist_ok=True)
@@ -255,7 +255,8 @@ def update_baseline(baseline, captures):
             if target.exists():
                 shutil.rmtree(target)
             shutil.copytree(source, target)
-        (stage / BASELINE_MARKER).write_text(json.dumps({"format": 1, "fxcss": __version__}) + "\n")
+        (stage / BASELINE_MARKER).write_text(
+            json.dumps({"format": 1, "fxcss": __version__}) + "\n", encoding="utf-8")
         moved = False
         try:
             if baseline.exists():
@@ -494,7 +495,7 @@ def run(args):
                 if code:
                     raise RuntimeError("comparison failed; check the baseline path and comparison.txt. "
                                        "Use --update-baseline to create or replace a baseline")
-                summary = json.loads((dest / "diff/summary.json").read_text())
+                summary = json.loads((dest / "diff/summary.json").read_text(encoding="utf-8"))
                 result["comparison"] = summary
                 result["exit_code"] = max(result["exit_code"], comparison_status(
                     summary, settings["max_changed_percent"]))

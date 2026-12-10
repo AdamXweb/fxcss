@@ -26,6 +26,7 @@ rearranging and returning the real directory for ones that do not.
 import os
 import re
 import shutil
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -239,16 +240,36 @@ def extract_zip(archive, destination):
                 parts = Path(name.replace("\\", "/")).parts
                 if Path(name).is_absolute() or ".." in parts or not parts:
                     raise LayoutError(f"{archive.name} tries to write outside its folder: {name}")
+                if total + member.file_size > MAX_UNPACKED_BYTES:
+                    raise LayoutError(
+                        f"{archive.name} unpacks to more than "
+                        f"{MAX_UNPACKED_BYTES // (1024 * 1024)} MB; refusing")
                 target = root.joinpath(*parts)
                 if not str(target).startswith(str(root) + os.sep):
                     raise LayoutError(f"{archive.name} tries to write outside its folder: {name}")
-                total += max(member.file_size, 0)
-                if total > MAX_UNPACKED_BYTES:
-                    raise LayoutError(f"{archive.name} unpacks to more than "
-                                      f"{MAX_UNPACKED_BYTES // (1024 * 1024)} MB; refusing")
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with zipped.open(member) as src, open(target, "wb") as dst:
-                    shutil.copyfileobj(src, dst, 131072)
+                tmp_path = None
+                try:
+                    with zipped.open(member) as src, tempfile.NamedTemporaryFile(
+                            dir=target.parent, prefix=".fxcss-zip-", suffix=".tmp",
+                            delete=False) as dst:
+                        tmp_path = Path(dst.name)
+                        while True:
+                            chunk = src.read(131072)
+                            if not chunk:
+                                break
+                            total += len(chunk)
+                            if total > MAX_UNPACKED_BYTES:
+                                raise LayoutError(
+                                    f"{archive.name} unpacks to more than "
+                                    f"{MAX_UNPACKED_BYTES // (1024 * 1024)} MB; refusing")
+                            dst.write(chunk)
+                    os.chmod(tmp_path, 0o644)
+                    os.replace(tmp_path, target)
+                    tmp_path = None
+                finally:
+                    if tmp_path is not None:
+                        tmp_path.unlink(missing_ok=True)
     except zipfile.BadZipFile as exc:
         raise LayoutError(f"{archive.name} is not a readable zip archive: {exc}") from exc
     return destination
@@ -428,8 +449,6 @@ def _choose(plan, editions):
         candidates = [e for e in editions if not e["demoted"]] or list(editions)
     at_root = [e for e in candidates if e["subpath"] == ""]
     standard_at_root = [e for e in at_root if e["kind"] == STANDARD]
-    if len(standard_at_root) == 1:
-        return standard_at_root[0]
     if standard_at_root:
         return standard_at_root[0]
     flat_at_root = [e for e in at_root if e["kind"] in (FLAT, CONTENT_ONLY)]
@@ -502,13 +521,24 @@ def _fragment(plan, entry):
 # --- materialising ----------------------------------------------------------
 
 def _copy_tree(src, dest, skip):
-    """Copy a directory, skipping `skip(relative_posix)` paths and links."""
+    """Copy a directory, skipping `skip(relative_posix, is_dir)` paths and links."""
     src, dest = Path(src), Path(dest)
-    for directory, files in _walk(src):
+    count = 0
+    base_depth = len(src.parts)
+    for current, dirs, files in os.walk(src):
+        directory = Path(current)
         relative = directory.relative_to(src)
-        if relative.parts and skip(_posix(relative), True):
-            continue
-        for name in files:
+        kept_dirs = []
+        for name in sorted(dirs):
+            if name in PRUNED_DIRS or (directory / name).is_symlink():
+                continue
+            rel_dir = _posix(relative / name)
+            if skip(rel_dir, True):
+                continue
+            kept_dirs.append(name)
+        dirs[:] = [] if len(directory.parts) - base_depth >= MAX_DEPTH else kept_dirs
+        count += len(files) + len(dirs)
+        for name in sorted(files):
             path = directory / name
             rel = _posix(relative / name)
             if path.is_symlink() or not path.is_file() or skip(rel, False):
@@ -516,6 +546,8 @@ def _copy_tree(src, dest, skip):
             target = dest / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
+        if count > MAX_WALK_ENTRIES:
+            return
 
 
 def materialize(plan, workdir):
@@ -555,10 +587,6 @@ def materialize(plan, workdir):
         for name in os.listdir(source_dir):
             if NAMED_ENTRY_RE.match(name) and name not in edition["named"]["files"].values():
                 other_entries.add(name)
-    nested_editions = [e["chrome_dir"] for e in plan["editions"]
-                       if e is not edition and e["chrome_dir"]
-                       and e["chrome_dir"] != edition["chrome_dir"]
-                       and e["chrome_dir"].startswith(edition["chrome_dir"] + "/" if edition["chrome_dir"] else "")]
 
     def skip(rel, is_dir):
         if not is_dir and "/" not in rel and Path(rel).name.lower() in ENTRY_NAMES \
@@ -569,7 +597,8 @@ def materialize(plan, workdir):
         name = Path(rel).name
         top = Path(rel).parts[0]
         if is_dir:
-            if top in PRUNED_DIRS or (DOC_DIR_RE.match(name) and rel not in referenced
+            if top in PRUNED_DIRS or ("/" not in rel and DOC_DIR_RE.match(name)
+                                      and rel not in referenced
                                       and not any(r.startswith(rel + "/") for r in referenced)):
                 return True
             if rel == "configuration" and not any(r.startswith("configuration/") for r in referenced):

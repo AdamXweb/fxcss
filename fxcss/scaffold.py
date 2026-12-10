@@ -272,14 +272,19 @@ def new_theme(target: Path):
         if any(target.iterdir()):
             raise FileExistsError(f"{target} exists and is not empty")
     created = []
-    for entry in root.rglob("*"):
-        if not entry.is_file():
-            continue
-        rel = Path(str(entry)).relative_to(Path(str(root)))
-        dest = target / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(entry.read_text(encoding="utf-8"), encoding="utf-8")
-        created.append(rel)
+
+    def copy_dir(source, prefix):
+        for entry in source.iterdir():
+            rel = prefix / entry.name
+            if entry.is_dir():
+                copy_dir(entry, rel)
+            elif entry.is_file():
+                dest = target / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(entry.read_text(encoding="utf-8"), encoding="utf-8")
+                created.append(rel)
+
+    copy_dir(root, Path())
     return sorted(created)
 
 

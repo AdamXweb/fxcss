@@ -182,7 +182,24 @@ def chrome_prefix(paths):
     return best
 
 
-def compare(chrome_dir, tree):
+def local_tree(chrome_dir):
+    """Pre-hash every file under `chrome_dir` once for multi-ref comparisons."""
+    chrome_dir = Path(chrome_dir)
+    hashes = {}
+    for path in sorted(chrome_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(chrome_dir).as_posix()
+        if relative.startswith(".git/"):
+            continue
+        try:
+            hashes[relative] = file_blob_sha(path)
+        except OSError:
+            hashes[relative] = None
+    return hashes
+
+
+def compare(chrome_dir, tree, local_hashes=None):
     """Match a profile's chrome/ against one repository tree.
 
     `tree` is {repo path: blob sha}. Returns counts, the paths that differ,
@@ -198,21 +215,42 @@ def compare(chrome_dir, tree):
     if prefix is None:
         return result
 
+    if local_hashes is None:
+        local_hashes = local_tree(chrome_dir)
+
     wanted = {path[len(prefix):]: sha for path, sha in tree.items()
               if path.startswith(prefix)}
     result["files"] = len(wanted)
     seen = set()
+    seen_real = set()
     for relative, sha in sorted(wanted.items()):
-        path = chrome_dir / relative
         seen.add(relative)
-        if not path.is_file():
-            result["missing"].append(relative)
-            continue
-        try:
-            raw, as_lf = file_blob_sha(path)
-        except OSError:
+        if relative in local_hashes:
+            hashed = local_hashes[relative]
+        else:
+            # Fall back to the filesystem for case-insensitive volumes,
+            # Unicode normalisation differences, and symlinked subdirectories.
+            rel_parts = Path(relative).parts
+            if not rel_parts or ".." in rel_parts or Path(relative).is_absolute():
+                result["missing"].append(relative)
+                continue
+            candidate = chrome_dir.joinpath(*rel_parts)
+            if not candidate.is_file():
+                result["missing"].append(relative)
+                continue
+            try:
+                hashed = file_blob_sha(candidate)
+            except OSError:
+                hashed = None
+            try:
+                st = candidate.stat()
+                seen_real.add((st.st_dev, st.st_ino))
+            except OSError:
+                pass
+        if hashed is None:
             result["differing"].append(relative)
             continue
+        raw, as_lf = hashed
         if raw == sha:
             result["matched"] += 1
         elif as_lf is not None and as_lf == sha:
@@ -221,12 +259,17 @@ def compare(chrome_dir, tree):
         else:
             result["differing"].append(relative)
 
-    for path in sorted(chrome_dir.rglob("*")):
-        if not path.is_file():
+    for relative in sorted(local_hashes):
+        if relative in seen:
             continue
-        relative = path.relative_to(chrome_dir).as_posix()
-        if relative not in seen and not relative.startswith(".git/"):
-            result["extra"].append(relative)
+        if seen_real:
+            try:
+                st = (chrome_dir / relative).stat()
+                if (st.st_dev, st.st_ino) in seen_real:
+                    continue
+            except OSError:
+                pass
+        result["extra"].append(relative)
 
     result["score"] = result["matched"] / (len(wanted) or 1)
     return result

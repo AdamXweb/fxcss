@@ -241,7 +241,13 @@ def _watched_files(theme: Path):
 
 
 def _fingerprint(theme: Path):
-    return {p: p.stat().st_mtime_ns for p in _watched_files(theme)}
+    state = {}
+    for p in _watched_files(theme):
+        try:
+            state[p] = p.stat().st_mtime_ns
+        except OSError:
+            continue
+    return state
 
 
 def _install_signal_handlers():
@@ -412,9 +418,12 @@ def choose_firefox(explicit):
     if len(builds) < 2 or not interactive:
         return core.find_firefox(None)
 
+    from concurrent.futures import ThreadPoolExecutor
     from . import style
     default = 0
-    versions = [core.firefox_version(build["path"]) or "?" for build in builds]
+    with ThreadPoolExecutor(max_workers=min(len(builds), 4)) as pool:
+        versions = [v or "?" for v in pool.map(
+            core.firefox_version, (build["path"] for build in builds))]
     label_w = max(len(build["label"]) for build in builds)
     version_w = max(len(v) for v in versions)
     folder, places = _shared_parent([style.short_path(_app_bundle(b["path"])) for b in builds])
@@ -1090,25 +1099,43 @@ def cmd_profiles(args):
               "places).", file=sys.stderr)
         return 2
 
-    # One lookup per distinct theme, not per profile: the same theme in three
-    # profiles is one question for GitHub.
+    # One lookup per distinct remote target, not per profile: the same theme
+    # in three profiles is one question for the forge, while profiles tracking
+    # different hosts, branches, or ref kinds still compute their own state.
+    def _update_key(source):
+        return (source.get("host") or "github.com", source.get("owner"),
+                source.get("name"), source.get("ref_kind"),
+                source.get("ref"), source.get("resolved"))
+
     updates = {}
+    resolved_repos = {}
+    resolve_errors = {}
     if args.check:
         for row in rows:
             source = (row["manifest"] or {}).get("source") or {}
-            key = (source.get("owner"), source.get("name"))
-            if source.get("kind") not in fetch.REMOTE_KINDS or key in updates:
+            if source.get("kind") not in fetch.REMOTE_KINDS:
+                continue
+            key = _update_key(source)
+            if key in updates:
+                continue
+            host = source.get("host") or "github.com"
+            branch = source.get("ref") if source.get("ref_kind") == "branch" else None
+            repo_key = (host, source.get("owner"), source.get("name"), branch)
+            if repo_key in resolve_errors:
+                updates[key] = resolve_errors[repo_key]
                 continue
             try:
-                updates[key] = fetch.update_state(
-                    source, fetch.resolve(
-                        source["owner"], source["name"],
-                        host=source.get("host") or "github.com",
-                        branch=source.get("ref") if source.get("ref_kind") == "branch" else None))
+                if repo_key not in resolved_repos:
+                    resolved_repos[repo_key] = fetch.resolve(
+                        source["owner"], source["name"], host=host, branch=branch)
+                updates[key] = fetch.update_state(source, resolved_repos[repo_key])
             except RuntimeError as exc:
-                updates[key] = {"state": "unknown", "ref": None,
-                                "label": "could not ask GitHub",
-                                "detail": str(exc)[:60]}
+                err = {"state": "unknown", "ref": None,
+                       "label": "could not ask GitHub",
+                       "detail": str(exc)[:60]}
+                if repo_key not in resolved_repos:
+                    resolve_errors[repo_key] = err
+                updates[key] = err
 
     if args.json:
         import json
@@ -1123,8 +1150,7 @@ def cmd_profiles(args):
                 "source": source or None,
                 "sheets": (row["manifest"] or {}).get("sheets") or [],
                 "drift": row["drift"],
-                "update": updates.get((source.get("owner"),
-                                       source.get("name"))),
+                "update": updates.get(_update_key(source)),
             })
         print(json.dumps(payload, indent=1))
         return 0
@@ -1193,7 +1219,7 @@ def cmd_profiles(args):
                     text += (f", {len(adopted['differing'])} already differed "
                              "from that version")
                 pairs.append(("adopted", text))
-            update = updates.get((source.get("owner"), source.get("name")))
+            update = updates.get(_update_key(source))
             if update and update["state"] == "available":
                 detail = f"  {style.muted(update['detail'])}" if update["detail"] else ""
                 pairs.append(("update", style.good(f"{update['label']} available") + detail))
@@ -1466,8 +1492,9 @@ def _keep_one(chosen):
     """
     from . import inventory, sheets as sheets_mod, style
     chosen = list(chosen)
+    decls = {sheet: sheets_mod.read_declarations(sheet) for sheet in chosen}
     while True:
-        reports = sheets_mod.conflicts(chosen)
+        reports = sheets_mod.conflicts(chosen, _decls=decls)
         if not reports:
             return chosen
         pairs = {frozenset((r["a"], r["b"])) for r in reports}
@@ -1481,7 +1508,8 @@ def _keep_one(chosen):
         if len(members) < 2:            # two sheets share a stem: nothing to ask
             return chosen
 
-        values = [v for decls in sheets_mod.contested(members).values() for v in decls.values()]
+        clashes = sheets_mod.contested(members, _decls=decls)
+        values = [v for member_decls in clashes.values() for v in member_decls.values()]
         what = "colour" if sum(map(sheets_mod.is_colour, values)) * 2 > len(values) else "property"
         kind = sheets_mod.verdict(first)
         if kind == "subsumed":
@@ -1497,7 +1525,7 @@ def _keep_one(chosen):
         noun = ("colour scheme" if all(inventory.is_colour_scheme(m.stem) for m in members)
                 else "stylesheet")
 
-        colours = sheets_mod.palettes(members)
+        colours = sheets_mod.palettes(members, _contested=clashes)
         name_width = max(len(m.stem) for m in members)
         hex_width = max((len(c) for cs in colours.values() for c in cs), default=0)
         # Each colour is "  ██ #1e1e2e" (or just the hex where a terminal
@@ -1754,7 +1782,7 @@ def cmd_install(args):
             # an explicit --with list all the same; any clash it found it has
             # already shown, so this measures without a reprint.
             from . import sheets as sheets_mod
-            blocking = [r for r in sheets_mod.conflicts(chosen) if r["conflicting"]]
+            blocking = [r for r in sheets_mod.conflicts(chosen) if r["conflicting"]] if chosen else []
         if blocking and not args.force:
             print("\n  Refusing to install stylesheets that cancel each "
                   "other out — only one\n  of them would have any effect, "
@@ -1767,8 +1795,6 @@ def cmd_install(args):
         if pref_files is None:
             return 2
 
-        paint_c = paint()
-        from .audit import BOLD as _BOLD
         theme_name = (got["source"].get("name") or Path(got["repo_root"]).name)
         items = checklist.build(plan["repo_root"], theme_root, plan,
                                 applied_pref_files=pref_files)
@@ -2031,7 +2057,7 @@ def _upgrade(args):
     # covers files that already differed from the release when fxcss found
     # it -- an upgrade would overwrite those just the same.
     moved = install.drift(picked["path"], manifest)
-    moved["modified"] = install.local_changes(picked["path"], manifest)
+    moved["modified"] = install.local_changes(picked["path"], manifest, moved=moved)
     if moved["modified"] or moved["missing"]:
         print()
         _report_drift(moved, indent="  ")
@@ -2190,11 +2216,12 @@ def _upgrade(args):
             return 2
 
         if args.audit:
-            from . import audit as audit_mod
+            from . import audit as audit_mod, omni
             firefox = choose_firefox(args.firefox)
             print(f"\n  auditing the new version against {firefox} …")
+            pack = omni.scan(firefox)
             with core.Session(theme_root, firefox) as session:
-                result = audit_mod.audit(session, theme_root)
+                result = audit_mod.audit(session, theme_root, pack=pack)
             audit_mod.report(result, colour=not args.no_colour)
             actionable = audit_mod.actionable(result["findings"])
             if actionable and not args.force:
@@ -2216,11 +2243,30 @@ def _upgrade(args):
                 return _needs_pillow("upgrade --compare", exc)
             firefox = choose_firefox(args.firefox)
             outdir = Path(tempfile.mkdtemp(prefix="fxcss-upgrade-compare-"))
+            installed_prefs = manifest.get("user_js_block")
+            if not isinstance(installed_prefs, str) or not installed_prefs.strip():
+                installed_prefs = None
+            new_prefs = install.chosen_prefs_text(plan["repo_root"], pref_files) or None
             print("\n  rendering what is installed now …")
-            with core.Session(Path(picked["path"]), firefox) as session:
+            with core.Session(Path(picked["path"]), firefox,
+                              theme_prefs=installed_prefs) as session:
                 core.capture_views(session, outdir / "installed")
             print(f"\n  rendering {why} …")
-            with core.Session(theme_root, firefox) as session:
+            preview_root = theme_root
+            if continuity["kept"]:
+                # Stage with _prepare_chrome so native @import slots keep the
+                # exact cascade order install_theme() will write.
+                preview_root = workdir / "compare-staged"
+                if preview_root.exists():
+                    shutil.rmtree(preview_root)
+                preview_root.mkdir(parents=True)
+                install._prepare_chrome(theme_root, preview_root / "chrome",
+                                        continuity["kept"], repo_root=plan["repo_root"])
+                if (theme_root / "configuration").is_dir():
+                    shutil.copytree(theme_root / "configuration",
+                                    preview_root / "configuration")
+            with core.Session(preview_root, firefox,
+                              theme_prefs=new_prefs) as session:
                 core.capture_views(session, outdir / "new")
             print()
             status = compare_mod.run(outdir / "installed", outdir / "new",
@@ -2232,7 +2278,7 @@ def _upgrade(args):
 
         _report_checklist(plan["repo_root"], theme_root, plan, pref_files)
         _running_note(picked)
-        _report_additions(install.user_additions(picked["path"], manifest))
+        _report_additions(install.user_additions(picked["path"], manifest, moved=moved))
         if not _confirm(f"\n  Upgrade to {why}?", interactive, args.yes):
             print(style.muted("  Nothing changed."))
             return 1
@@ -2351,6 +2397,7 @@ def cmd_adopt(args):
               "to compare against", file=sys.stderr)
         return 2
 
+    local_hashes = adopt.local_tree(chrome)
     print(f"\n  comparing {_pl(sum(1 for _ in chrome.rglob('*')), 'file')} against "
           f"{owner}/{name} …")
     best, checked = None, 0
@@ -2367,7 +2414,7 @@ def cmd_adopt(args):
             break
         if not listing:
             continue
-        result = adopt.compare(chrome, listing)
+        result = adopt.compare(chrome, listing, local_hashes=local_hashes)
         result["ref"], result["kind"] = entry["ref"], entry["kind"]
         result["sha"] = entry.get("sha")
         checked += 1
@@ -2812,14 +2859,14 @@ def _run_audit(args):
 
 
 def _audit_report(args):
-    from . import audit, omni
+    from concurrent.futures import ThreadPoolExecutor
+    from . import audit, inventory, omni
     from . import style
     theme = args.theme.resolve()
     firefox = choose_firefox(args.firefox)
     print(style.title("audit", style.short_path(theme)))
-    pack = omni.scan(firefox)
-    static = (audit.collect_unused(theme)
-              if args.strict_vars or not args.no_unused else None)
+    chrome = theme / "chrome"
+    inv = inventory.scan(chrome) if chrome.is_dir() else None
     states = []
     live = sys.stdout.isatty()
 
@@ -2830,12 +2877,18 @@ def _audit_report(args):
             print(f"\r\033[2K  {style.muted('checking ' + label + style.ELLIPSIS)}",
                   end="", flush=True)
 
-    with core.Session(theme, firefox) as session:
-        result = audit.audit(session, theme, pack=pack, progress=progress)
-        try:
-            version = (session.info() or {}).get("version")
-        except Exception:  # a version label is not worth failing the audit for
-            version = None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pack_future = pool.submit(omni.scan, firefox)
+        static = (audit.collect_unused(theme, _inventory=inv)
+                  if args.strict_vars or not args.no_unused else None)
+        with core.Session(theme, firefox) as session:
+            pack = pack_future.result()
+            result = audit.audit(session, theme, pack=pack, progress=progress,
+                                 _inventory=inv)
+            try:
+                version = (session.info() or {}).get("version")
+            except Exception:  # a version label is not worth failing the audit for
+                version = None
     if live:
         print("\r\033[2K", end="", flush=True)
 
@@ -2890,7 +2943,6 @@ def _audit_report(args):
     audit.print_context(context, args.all, style.colour_on() and not args.no_colour,
                         hint=hint)
 
-    final_ids, final_classes = (states[-1][1], states[-1][2]) if states else (0, 0)
     shipped = None
     if pack:
         paths = [Path(p) for p in pack["paths"]]
@@ -2900,9 +2952,6 @@ def _audit_report(args):
             shipped = ", ".join(str(p.relative_to(common)) for p in paths)
         except ValueError:
             shipped = ", ".join(str(p) for p in paths)
-    short_states = {"find bar open": "find bar", "address bar results": "address bar",
-                    "app menu opened": "app menu", "context menus built": "context menus"}
-    names = ", ".join(short_states.get(label, label) for label, _, _ in states)
     checked = [_pl(result.get("tokens", 0), "id and class", "ids and classes"),
                f"Firefox {version}" if version else "Firefox"]
     if states:
@@ -3043,13 +3092,26 @@ def cmd_shot(args):
         if not variants:
             print("  note: --variants all found no optional stylesheets", flush=True)
 
+    views = getattr(args, "views", None)
+    if views is not None:
+        from . import capture
+        try:
+            patterns = capture.parse_view_patterns(views)
+            if patterns:
+                capture.select_views(capture.expected_views(variants), patterns)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
     toolbar = _toolbar_ops(args)
     firefox = choose_firefox(args.firefox)
     try:
         with core.Session(theme, firefox) as session:
             if not getattr(args, "only_live", False):
-                core.capture_views(session, args.out.resolve(), variants=variants,
-                                   toolbar=toolbar)
+                kwargs = {"variants": variants, "toolbar": toolbar}
+                if views is not None:
+                    kwargs["views"] = views
+                core.capture_views(session, args.out.resolve(), **kwargs)
             if urls:
                 print("\n  live sites (captured, never compared):", flush=True)
                 core.capture_live(session, args.out.resolve(), urls)
@@ -3197,10 +3259,17 @@ def cmd_doctor(args):
         report("ok", f"Right-click menus can be styled ({states})")
 
     if builds:
+        from concurrent.futures import ThreadPoolExecutor
         print()
         print(style.heading_line("Installed Gecko builds"))
         label_w = max(len(b["label"]) for b in builds)
-        versions = {b["path"]: core.firefox_version(b["path"]) or "?" for b in builds}
+        paths = [b["path"] for b in builds]
+        if len(paths) > 1:
+            with ThreadPoolExecutor(max_workers=min(len(paths), 4)) as pool:
+                versions = {path: ver or "?" for path, ver in
+                            zip(paths, pool.map(core.firefox_version, paths))}
+        else:
+            versions = {paths[0]: core.firefox_version(paths[0]) or "?"}
         ver_w = max(len(v) for v in versions.values())
         for build in builds:
             using = build["path"] == firefox
@@ -3570,6 +3639,11 @@ def build_parser():
     s.add_argument("--variants", default=None, metavar="all|NAME[,NAME]",
                    help="also capture one view per optional stylesheet from "
                         "the theme's custom/ (or optional/, variants/) folder")
+    s.add_argument("--views", default=None, metavar="PATTERN[,PATTERN]",
+                   help="capture only views whose names match, e.g. "
+                        "'light-*,extra-14-vertical-tabs'; * and ? are wildcards. "
+                        "Unselected views and their dedicated sessions are skipped, "
+                        "and only matching PNGs in --out are replaced")
     s.add_argument("--only-live", action="store_true",
                    help="capture just the --url views, skipping the standard set")
     s.set_defaults(func=cmd_shot)

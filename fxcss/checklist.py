@@ -24,6 +24,7 @@ would set things nobody asked for, and a copy operation that calls itself
 "configured" would be a lie a person acts on.
 """
 
+import os
 import re
 import shlex
 from pathlib import Path
@@ -56,31 +57,31 @@ FONT_RE = re.compile(r"\.(ttf|otf|woff2?)$", re.I)
 # always about a requirement, and reported as "unknown" unless the sentence
 # around it uses a required-word.
 README_SIGNALS = (
-    (r"\bfx-?autoconfig\b|\buserChrome\.js\b|\bautoconfig\b|\buserChromeJS\b",
+    (re.compile(r"\bfx-?autoconfig\b|\buserChrome\.js\b|\bautoconfig\b|\buserChromeJS\b", re.I),
      "a userChrome.js loader (fx-autoconfig or similar)",
      "fxcss does not install loaders; .uc.js scripts stay inert without one"),
-    (r"\bsidebery\b", "the Sidebery extension (and its settings)",
+    (re.compile(r"\bsidebery\b", re.I), "the Sidebery extension (and its settings)",
      "fxcss does not install extensions or import their settings"),
-    (r"\btree ?style ?tabs?\b|\bTST\b", "the Tree Style Tab extension",
+    (re.compile(r"\btree ?style ?tabs?\b|\bTST\b", re.I), "the Tree Style Tab extension",
      "fxcss does not install extensions"),
-    (r"\btab ?center ?reborn\b", "the Tab Center Reborn extension",
+    (re.compile(r"\btab ?center ?reborn\b", re.I), "the Tab Center Reborn extension",
      "fxcss does not install extensions"),
-    (r"\bfirefox ?color\b", "a Firefox Color theme",
+    (re.compile(r"\bfirefox ?color\b", re.I), "a Firefox Color theme",
      "fxcss does not apply Firefox Color themes"),
-    (r"\bfloorp\b", "Floorp (a Firefox fork)", "verified only on the browser you run"),
-    (r"\bzen browser\b|\bzen-browser\b", "Zen Browser (a Firefox fork)",
+    (re.compile(r"\bfloorp\b", re.I), "Floorp (a Firefox fork)", "verified only on the browser you run"),
+    (re.compile(r"\bzen browser\b|\bzen-browser\b", re.I), "Zen Browser (a Firefox fork)",
      "verified only on the browser you run"),
-    (r"\blibrewolf\b", "LibreWolf (a Firefox fork)", "verified only on the browser you run"),
-    (r"\bwaterfox\b", "Waterfox (a Firefox fork)", "verified only on the browser you run"),
-    (r"\bmica\b|\bwindows 11\b", "Windows 11 (Mica/compositor effects)",
+    (re.compile(r"\blibrewolf\b", re.I), "LibreWolf (a Firefox fork)", "verified only on the browser you run"),
+    (re.compile(r"\bwaterfox\b", re.I), "Waterfox (a Firefox fork)", "verified only on the browser you run"),
+    (re.compile(r"\bmica\b|\bwindows 11\b", re.I), "Windows 11 (Mica/compositor effects)",
      "platform-specific appearance cannot be reproduced elsewhere"),
-    (r"\bgnome\b|\bkde\b|\bpicom\b|\bhyprland\b|\bcompositor\b",
+    (re.compile(r"\bgnome\b|\bkde\b|\bpicom\b|\bhyprland\b|\bcompositor\b", re.I),
      "a Linux desktop/compositor setup", "transparency and blur depend on it"),
-    (r"\bvertical tabs?\b|\bsidebar\.verticalTabs\b", "Firefox's native vertical tabs",
+    (re.compile(r"\bvertical tabs?\b|\bsidebar\.verticalTabs\b", re.I), "Firefox's native vertical tabs",
      "a setting in Firefox's own sidebar options"),
-    (r"\bfont\b|\bfonts\b|\bnerd font\b", "fonts the theme expects",
+    (re.compile(r"\bfont\b|\bfonts\b|\bnerd font\b", re.I), "fonts the theme expects",
      "fonts are not installed by fxcss"),
-    (r"\bdevPixelsPerPx\b|\bui\.scale\b", "a display scaling preference",
+    (re.compile(r"\bdevPixelsPerPx\b|\bui\.scale\b", re.I), "a display scaling preference",
      "listed because changing it affects every window, not only the theme"),
 )
 # Pref names in prose: "browser.tabs.allow_transparent_browser" and the like.
@@ -127,28 +128,40 @@ def prefs_option(relative):
     return f"--prefs{separator}{argument}"
 
 
+_SKIP_DIRS = frozenset({".git", "node_modules", "__pycache__"})
+
+
 def _walk(root, limit=20000):
     root = Path(root)
     count = 0
-    for path in sorted(root.rglob("*")):
-        parts = path.relative_to(root).parts
-        if any(p in (".git", "node_modules", "__pycache__") for p in parts):
-            continue
-        count += 1
+    found = []
+    for current, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
+        cur = Path(current)
+        rel_dir = cur.relative_to(root)
+        prefix = "" if rel_dir == Path(".") else rel_dir.as_posix() + "/"
+        for name in sorted(files):
+            path = cur / name
+            count += 1
+            if count > limit:
+                break
+            if not path.is_symlink() and path.is_file():
+                found.append((path, prefix + name))
         if count > limit:
-            return
-        if path.is_file() and not path.is_symlink():
-            yield path, "/".join(parts)
+            break
+    found.sort(key=lambda pair: Path(pair[1]).parts)
+    yield from found
 
 
-def discovered_pref_paths(repo_root):
+def discovered_pref_paths(repo_root, _walked=None):
     """Paths to preference files recognized by their name or directory."""
-    return {relative: path for path, relative in _walk(repo_root)
+    entries = _walk(repo_root) if _walked is None else _walked
+    return {relative: path for path, relative in entries
             if (PREF_FILE_RE.search(relative) or PREF_DIRS_RE.search(relative))
             and relative.lower().endswith((".js", ".js.example"))}
 
 
-def pref_files(repo_root, theme_root=None, include=(), source_root=None):
+def pref_files(repo_root, theme_root=None, include=(), source_root=None, _walked=None):
     """Shipped preference files, each with its names and a state guess.
 
     ``configuration/user.js`` under the theme root is what fxcss applies and
@@ -163,7 +176,7 @@ def pref_files(repo_root, theme_root=None, include=(), source_root=None):
     if (theme_root / auto_pref).is_file():
         applied = ((source_root or theme_root) / auto_pref).resolve()
     found = []
-    candidates = discovered_pref_paths(repo_root)
+    candidates = discovered_pref_paths(repo_root, _walked=_walked)
     # A filename convention helps discovery. A person who names the file
     # explicitly can select any shipped profile preference file.
     for relative in include:
@@ -216,13 +229,15 @@ def build(repo_root, theme_root=None, plan=None, applied_pref_files=(),
     items = []
     applied = {str(p).replace("\\", "/") for p in applied_pref_files or ()}
 
+    walked = list(_walk(repo_root))
     readme = readme_text(repo_root)
     sentences = _sentences(readme) if readme else []
     # Materialized layouts copy configuration/ from the selected edition.
     # Compare repository paths so that the source and its copy count once.
     edition = (plan or {}).get("selected")
     source_root = repo_root / (edition.get("subpath") or "") if edition else theme_root
-    for entry in pref_files(repo_root, theme_root, include=applied, source_root=source_root):
+    for entry in pref_files(repo_root, theme_root, include=applied,
+                            source_root=source_root, _walked=walked):
         state = entry["state"]
         if entry["path"] in applied or state == "applied":
             state = "applied"
@@ -258,7 +273,7 @@ def build(repo_root, theme_root=None, plan=None, applied_pref_files=(),
         })
 
     loaders, ext_configs, fonts = [], [], []
-    for path, relative in _walk(repo_root):
+    for path, relative in walked:
         if LOADER_FILE_RE.search(relative):
             loaders.append(relative)
         elif EXTENSION_CONFIG_RE.search(relative):
@@ -283,7 +298,9 @@ def build(repo_root, theme_root=None, plan=None, applied_pref_files=(),
                               "ones meant to be installed system-wide are not"})
 
     for pattern, item, note in README_SIGNALS:
-        hits = [s for s in sentences if re.search(pattern, s, re.I)]
+        if not readme or not pattern.search(readme):
+            continue
+        hits = [s for s in sentences if pattern.search(s)]
         if not hits:
             continue
         state = "required" if any(REQUIRED_WORD_RE.search(s) for s in hits) else "unknown"
@@ -295,10 +312,11 @@ def build(repo_root, theme_root=None, plan=None, applied_pref_files=(),
 
     if readme:
         mentioned = []
-        known = {n for i in items for n in i.get("names", [])}
+        seen_mentioned = {n for i in items for n in i.get("names", [])}
         for name in README_PREF_RE.findall(readme):
-            if name not in mentioned and name not in known and name.count(".") >= 1 \
+            if name not in seen_mentioned and name.count(".") >= 1 \
                     and not name.lower().endswith((".css", ".js", ".json", ".md", ".com", ".org")):
+                seen_mentioned.add(name)
                 mentioned.append(name)
         if mentioned:
             shown = ", ".join(mentioned[:6]) + (" …" if len(mentioned) > 6 else "")

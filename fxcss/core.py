@@ -26,9 +26,13 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections import Counter
 from pathlib import Path
+
+_LAYOUT_LOCK = threading.Lock()
+_LAYOUT_BUFFERS = {}
 
 MARIONETTE_DEFAULT_PORT = 2828
 WINDOW_WIDTH = 1280
@@ -96,7 +100,7 @@ class Marionette:
         self.host, self.port = host, port
         self.sock = None
         self._msgid = 0
-        self._buf = b""
+        self._buf = bytearray()
 
     def connect(self, timeout=120, *, process=None):
         """Connect, optionally watching a Firefox process owned by the caller.
@@ -120,7 +124,7 @@ class Marionette:
                 except OSError as exc:
                     last = exc
                     self._check_startup_process()
-                    time.sleep(0.5)
+                    time.sleep(0.15 if process is not None else 0.5)
             else:
                 self._check_startup_process()
                 raise MarionetteError(
@@ -139,7 +143,7 @@ class Marionette:
             if self.sock is not None:
                 self.sock.close()
                 self.sock = None
-            self._buf = b""
+            self._buf.clear()
             if isinstance(exc, (OSError, MarionetteError)):
                 self._check_startup_process()
                 raise MarionetteError(
@@ -171,17 +175,20 @@ class Marionette:
                     raise
         if not chunk:
             raise MarionetteError("Marionette connection closed unexpectedly")
-        self._buf += chunk
+        self._buf.extend(chunk)
 
     def _recv(self):
-        while b":" not in self._buf:
+        while True:
+            sep = self._buf.find(b":")
+            if sep != -1:
+                break
             self._read_more()
-        length, _, rest = self._buf.partition(b":")
-        need = int(length)
-        self._buf = rest
+        need = int(self._buf[:sep])
+        del self._buf[:sep + 1]
         while len(self._buf) < need:
             self._read_more()
-        payload, self._buf = self._buf[:need], self._buf[need:]
+        payload = bytes(self._buf[:need])
+        del self._buf[:need]
         return json.loads(payload.decode("utf-8"))
 
     def command(self, name, params=None):
@@ -631,6 +638,8 @@ class Session:
         self.repo, self.firefox = Path(repo), firefox
         # Kept so the short dedicated sessions a capture run starts for its
         # contaminating views are set up like this one.
+        self.native_menus = native_menus
+        self.extra_prefs = extra_prefs
         self.theme_prefs = theme_prefs
         self.theme_sheets = tuple(theme_sheets)
         self.workdir = Path(tempfile.mkdtemp(prefix="fxcss-"))
@@ -656,8 +665,10 @@ class Session:
 
     def capture_session(self, extra_prefs=None):
         """A fresh profile with the same theme selection for an isolated view."""
-        return Session(self.repo, self.firefox, theme_prefs=self.theme_prefs,
-                       theme_sheets=self.theme_sheets, extra_prefs=extra_prefs)
+        merged_prefs = "\n".join(p.rstrip("\n") for p in (self.extra_prefs, extra_prefs) if p)
+        return Session(self.repo, self.firefox, native_menus=self.native_menus,
+                       theme_prefs=self.theme_prefs, theme_sheets=self.theme_sheets,
+                       extra_prefs=(merged_prefs + "\n") if merged_prefs else None)
 
     def __enter__(self):
         attempts = startup_attempts()
@@ -760,7 +771,7 @@ class Session:
             if time.monotonic() >= deadline:
                 raise BrowserStartupError(
                     f"Firefox did not create an initial page document in {timeout}s: {state}")
-            time.sleep(0.25)
+            time.sleep(0.1)
 
     def info(self):
         return self.m.script(BROWSER_INFO)
@@ -782,7 +793,7 @@ class Session:
         result = self.m.async_script(SEED_BOOKMARKS)
         if result is not True:
             print(f"  note: bookmark seeding returned {result!r}", flush=True)
-        time.sleep(3.0)
+        time.sleep(0.5)
         self._window_ready = True
 
     def _open_fixture_tabs(self, pinned):
@@ -857,7 +868,7 @@ class Session:
             if time.monotonic() >= deadline:
                 raise MarionetteError(
                     f"sample pages did not finish loading in {timeout}s: {state}")
-            time.sleep(0.25)
+            time.sleep(0.1)
 
     def apply_harness_css(self):
         """Hide artifacts of the automation harness in every window.
@@ -932,15 +943,48 @@ SEED_BOOKMARKS = """
 const done = arguments[arguments.length - 1];
 (async () => {
   try {
-    const {PlacesUtils} =
-      Services.wm.getMostRecentWindow("navigator:browser");
-    for (const [title, url] of [["GitHub", "https://github.com/"],
-                                ["Mozilla", "https://www.mozilla.org/"],
-                                ["Example", "https://example.com/"]]) {
-      await PlacesUtils.bookmarks.insert({
+    const win = Services.wm.getMostRecentWindow("navigator:browser");
+    const {PlacesUtils} = win;
+    const bookmarks = [["GitHub", "https://github.com/"],
+                       ["Mozilla", "https://www.mozilla.org/"],
+                       ["Example", "https://example.com/"]];
+    const guids = new Set();
+    const urls = new Set();
+    const titles = new Set();
+    for (const [title, url] of bookmarks) {
+      const inserted = await PlacesUtils.bookmarks.insert({
         parentGuid: PlacesUtils.bookmarks.toolbarGuid,
         type: PlacesUtils.bookmarks.TYPE_BOOKMARK, title, url});
+      if (inserted?.guid) { guids.add(inserted.guid); }
+      urls.add(url);
+      titles.add(title);
     }
+    const deadline = Date.now() + 2500;
+    while (Date.now() < deadline) {
+      const items = win.document.querySelectorAll(
+        "#PlacesToolbarItems toolbarbutton.bookmark-item");
+      const matched = new Set();
+      for (const item of items) {
+        if (item.getBoundingClientRect().width <= 0) { continue; }
+        const node = item._placesNode;
+        if (node?.bookmarkGuid && guids.has(node.bookmarkGuid)) {
+          matched.add(node.bookmarkGuid);
+        } else if (node?.uri && urls.has(node.uri)) {
+          matched.add(node.uri);
+        } else if (!node && titles.has(item.getAttribute("label"))) {
+          matched.add(item.getAttribute("label"));
+        }
+      }
+      if (matched.size >= bookmarks.length) { break; }
+      await new Promise(resolve => win.setTimeout(resolve, 50));
+    }
+    await new Promise(resolve => {
+      const timer = win.setTimeout(resolve, 250);
+      win.requestAnimationFrame(() => win.requestAnimationFrame(() => {
+        win.clearTimeout(timer);
+        resolve();
+      }));
+    });
     done(true);
   } catch (e) { done("error: " + e); }
 })();
@@ -1437,10 +1481,12 @@ return true;
 """
 
 
-def _capture_audio_views(m, outdir):
+def _capture_audio_views(m, outdir, wanted=None):
     """Render Firefox's indicator states without requiring an OS sound device."""
     try:
         for muted, name in ((False, "extra-04-audio"), (True, "extra-05-muted")):
+            if wanted is not None and name not in wanted:
+                continue
             m.script(SET_AUDIO_STATE, [muted])
             time.sleep(0.8)
             state = m.script(AUDIO_STATE) or {}
@@ -1877,8 +1923,8 @@ def _dialog_shot(session: "Session", outdir: Path, name: str, timeout=45.0):
               flush=True)
         return
     result = None
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         time.sleep(0.5)
         if not handoff.exists():
             continue
@@ -1912,8 +1958,18 @@ def _dialog_shot(session: "Session", outdir: Path, name: str, timeout=45.0):
 def _add_dialog_to_layout(outdir, name, box):
     """Place the prompt itself in the layout noted before it opened."""
     from . import capture
-    path = outdir / capture.LAYOUT
-    if not (isinstance(box, list) and len(box) == 4 and path.is_file()):
+    if not (isinstance(box, list) and len(box) == 4):
+        return
+    key = Path(outdir).resolve()
+    with _LAYOUT_LOCK:
+        buf = _LAYOUT_BUFFERS.get(key)
+        if buf is not None:
+            entry = buf.get(name)
+            if isinstance(entry, dict) and isinstance(entry.get("boxes"), list):
+                entry["boxes"].append(["Dialogs", *box])
+            return
+    path = Path(outdir) / capture.LAYOUT
+    if not path.is_file():
         return
     try:
         layout = json.loads(path.read_text(encoding="utf-8"))
@@ -2072,10 +2128,12 @@ return closed;
 # screen capture takes (points on macOS, device pixels elsewhere).
 SCREEN_GEOMETRY = """
 const win = Services.wm.getMostRecentWindow("navigator:browser");
-const nav = win.document.getElementById("nav-bar").getBoundingClientRect();
+const navEl = win.document.getElementById("nav-bar");
+const nav = navEl.getBoundingClientRect();
 const desktop = win.desktopToDeviceScale || 1;
 return {x: win.mozInnerScreenX, y: win.mozInnerScreenY, dpr: win.devicePixelRatio,
-        scale: win.devicePixelRatio / desktop, navbar: [nav.x, nav.y, nav.width, nav.height]};
+        scale: win.devicePixelRatio / desktop, navbar: [nav.x, nav.y, nav.width, nav.height],
+        viewport: [win.innerWidth, win.innerHeight], element: navEl};
 """
 
 # The screen rectangle of the largest open panel, or null when none is open
@@ -2219,8 +2277,27 @@ def _screen_difference(m, apart_from=None):
     x, y, w, h = geometry["navbar"]
     seen = _screen_grab(((geometry["x"] + x) * scale, (geometry["y"] + y) * scale,
                          w * scale, h * scale))
-    own = Image.open(io.BytesIO(_capture_png(m))).convert("RGB").crop(
-        (round(x * dpr), round(y * dpr), round((x + w) * dpr), round((y + h) * dpr)))
+    elem = geometry.get("element")
+    ref = next(iter(elem.values())) if isinstance(elem, dict) and elem else None
+    viewport = geometry.get("viewport")
+    in_viewport = (
+        x >= 0 and y >= 0
+        and (not isinstance(viewport, (list, tuple)) or len(viewport) != 2
+             or (x + w <= viewport[0] and y + h <= viewport[1]))
+    )
+    own = None
+    if ref and w * dpr >= 1 and h * dpr >= 1 and in_viewport:
+        try:
+            with Image.open(io.BytesIO(_capture_png(m, attempts=1, element=ref))) as img:
+                candidate = img.convert("RGB")
+                if candidate.width >= 1 and candidate.height >= 1:
+                    own = candidate
+        except MarionetteError:
+            own = None
+    if own is None:
+        with Image.open(io.BytesIO(_capture_png(m))) as img:
+            own = img.convert("RGB").crop(
+                (round(x * dpr), round(y * dpr), round((x + w) * dpr), round((y + h) * dpr)))
     if seen.size != own.size:
         seen = seen.resize(own.size)
     if apart_from:
@@ -2357,13 +2434,16 @@ def _open_and_capture_panel(m, outdir, name, which, tries):
         x, y, w, h = result["rect"]
         box = (x * scale, y * scale, w * scale, h * scale)
         previous = _screen_grab(box)
+        prev_bytes = previous.tobytes()
         image = previous
         for _ in range(tries):
             time.sleep(0.5)
             image = _screen_grab(box)
-            if image.tobytes() == previous.tobytes():
+            curr_bytes = image.tobytes()
+            if curr_bytes == prev_bytes:
                 break
             previous = image
+            prev_bytes = curr_bytes
         else:
             print(f"  warning: {name} never settled after {tries} attempts; "
                   f"this view may compare as changed when nothing did", flush=True)
@@ -2407,6 +2487,12 @@ def _panel_view(m, outdir, name, which, coverage, screen_problem=None):
         print(f"  unsupported {name}: {reason}", flush=True)
 
 
+def _want(coverage, *names):
+    """True when no view filter is active or at least one of `names` is selected."""
+    wanted = coverage.get("wanted") if isinstance(coverage, dict) else None
+    return wanted is None or any(name in wanted for name in names)
+
+
 def _capture_surface_views(session, outdir, modes, coverage):
     """The cropped surface views, in a session of their own.
 
@@ -2421,6 +2507,8 @@ def _capture_surface_views(session, outdir, modes, coverage):
     print(f"  surface views: window {size[0]}x{size[1]}", flush=True)
     time.sleep(1.5)
     for mode in modes:
+        if not _want(coverage, f"{mode}-11-settings"):
+            continue
         session.set_dark(mode == "dark")
         time.sleep(2.0)
         if m.async_script(OPEN_SETTINGS) is True:
@@ -2437,47 +2525,59 @@ def _capture_surface_views(session, outdir, modes, coverage):
     screen_problem = None
     checked_screen = False
     for mode in modes:
+        mode_surface = (f"{mode}-05-toolbar-hover", f"{mode}-06-search-engine",
+                        f"{mode}-07-search-menu", f"{mode}-08-app-menu",
+                        f"{mode}-09-extensions-panel", f"{mode}-10-account-panel")
+        if not _want(coverage, *mode_surface):
+            continue
         session.set_dark(mode == "dark")
         time.sleep(2.0)
 
-        locked = m.script(HOVER_LOCK, [list(HOVER_BUTTONS), True])
-        time.sleep(0.8)
-        try:
-            ref = _element_ref(m, "#navigator-toolbox")
-            if locked and ref:
-                _shot(m, outdir, f"{mode}-05-toolbar-hover", element=ref)
-            else:
-                print("  note: no toolbar buttons to hover; skipping that view", flush=True)
-        finally:
-            m.script(HOVER_LOCK, [list(HOVER_BUTTONS), False])
-        time.sleep(0.5)
-
-        button = m.script(SEARCH_BUTTON, [True])
-        time.sleep(0.8)
-        button = m.script(SEARCH_BUTTON, [False])
-        if button:
-            bx, by, bw, bh = button
-            _pointer(m, bx + bw / 2, by + bh / 2)
+        if _want(coverage, f"{mode}-05-toolbar-hover"):
+            locked = m.script(HOVER_LOCK, [list(HOVER_BUTTONS), True])
             time.sleep(0.8)
-            ref = _element_ref(m, "#urlbar-container")
-            if ref:
-                _shot(m, outdir, f"{mode}-06-search-engine", element=ref)
-            else:
-                print("  note: no address bar to crop to; skipping that view", flush=True)
-        else:
-            for name in (f"{mode}-06-search-engine", f"{mode}-07-search-menu"):
-                coverage["unsupported"][name] = capture.NO_SEARCH_BUTTON
-                print(f"  unsupported {name}: {capture.NO_SEARCH_BUTTON}", flush=True)
+            try:
+                ref = _element_ref(m, "#navigator-toolbox")
+                if locked and ref:
+                    _shot(m, outdir, f"{mode}-05-toolbar-hover", element=ref)
+                else:
+                    print("  note: no toolbar buttons to hover; skipping that view", flush=True)
+            finally:
+                m.script(HOVER_LOCK, [list(HOVER_BUTTONS), False])
+            time.sleep(0.5)
 
-        if not checked_screen:
-            screen_problem = _screen_capture_problem(m)
-            checked_screen = True
+        button = None
+        if _want(coverage, f"{mode}-06-search-engine", f"{mode}-07-search-menu"):
+            button = m.script(SEARCH_BUTTON, [True])
+            time.sleep(0.8)
+            button = m.script(SEARCH_BUTTON, [False])
+            if button:
+                if _want(coverage, f"{mode}-06-search-engine"):
+                    bx, by, bw, bh = button
+                    _pointer(m, bx + bw / 2, by + bh / 2)
+                    time.sleep(0.8)
+                    ref = _element_ref(m, "#urlbar-container")
+                    if ref:
+                        _shot(m, outdir, f"{mode}-06-search-engine", element=ref)
+                    else:
+                        print("  note: no address bar to crop to; skipping that view", flush=True)
+            else:
+                for name in (f"{mode}-06-search-engine", f"{mode}-07-search-menu"):
+                    if _want(coverage, name):
+                        coverage["unsupported"][name] = capture.NO_SEARCH_BUTTON
+                        print(f"  unsupported {name}: {capture.NO_SEARCH_BUTTON}", flush=True)
+
         panels = [("08-app-menu", "app-menu"), ("09-extensions-panel", "extensions-panel"),
                   ("10-account-panel", "account-panel")]
         if button:
             panels.insert(0, ("07-search-menu", "search-menu"))
-        for key, which in panels:
-            _panel_view(m, outdir, f"{mode}-{key}", which, coverage, screen_problem)
+        panels = [(key, which) for key, which in panels if _want(coverage, f"{mode}-{key}")]
+        if panels:
+            if not checked_screen:
+                screen_problem = _screen_capture_problem(m)
+                checked_screen = True
+            for key, which in panels:
+                _panel_view(m, outdir, f"{mode}-{key}", which, coverage, screen_problem)
         m.script(RESTORE_URLBAR)
         # Park the pointer low on the page, clear of every toolbar and panel.
         width, height = m.script(VIEWPORT_SIZE)
@@ -2512,6 +2612,8 @@ def _capture_unfocused_views(session, outdir, modes, coverage):
     try:
         for mode in modes:
             name = f"{mode}-12-unfocused"
+            if not _want(coverage, name):
+                continue
             session.set_dark(mode == "dark")
             time.sleep(2.0)
             for attempt in range(1, UNFOCUS_ATTEMPTS + 1):
@@ -2636,6 +2738,8 @@ def _capture_urlbar_results_views(session, outdir, modes, coverage):
     _pointer(m, width // 2, height - 8)
     for mode in modes:
         name = f"{mode}-13-urlbar-results"
+        if not _want(coverage, name):
+            continue
         session.set_dark(mode == "dark")
         time.sleep(2.0)
         try:
@@ -2677,32 +2781,119 @@ return [win.innerWidth, win.innerHeight];
 """
 
 def capture_views(session: Session, outdir: Path, modes=("light", "dark"),
-                  variants=None, toolbar=None):
+                  variants=None, toolbar=None, views=None):
     """Capture views and require every supported state to be represented."""
-    from . import capture
+    from . import __version__, capture
+    all_expected = capture.expected_views(variants or (), modes)
+    patterns = capture.parse_view_patterns(views)
+    if patterns:
+        selected = set(capture.select_views(all_expected, patterns))
+        expected = [name for name in all_expected if name in selected]
+    else:
+        expected = all_expected
     outdir.mkdir(parents=True, exist_ok=True)
-    expected = capture.expected_views(variants or (), modes)
-    # Old generated images cannot mask a failed view on a repeated run.
-    for path in outdir.glob("*.png"):
-        if path.stem in capture.expected_views() or capture.VARIANT.fullmatch(path.stem):
-            path.unlink()
-    for name in (capture.LAYOUT, capture.REPORT, "render-info.json"):
-        (outdir / name).unlink(missing_ok=True)
-    coverage = {"info": {}, "unsupported": {}, "failed": {}}
+    layout_key = outdir.resolve()
+    prior_coverage = None
+    with _LAYOUT_LOCK:
+        if layout_key in _LAYOUT_BUFFERS:
+            raise RuntimeError(f"another capture is already writing to {outdir}")
+        initial_layout = {}
+        if patterns:
+            existing_layout = outdir / capture.LAYOUT
+            if existing_layout.is_file():
+                try:
+                    loaded = json.loads(existing_layout.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        initial_layout = {k: v for k, v in loaded.items() if k not in expected}
+                except (OSError, ValueError):
+                    initial_layout = {}
+            existing_report = outdir / capture.REPORT
+            if existing_report.is_file():
+                try:
+                    loaded_cov = json.loads(existing_report.read_text(encoding="utf-8"))
+                    if (isinstance(loaded_cov, dict) and loaded_cov.get("format") == 1
+                            and loaded_cov.get("fxcss") == __version__
+                            and isinstance(loaded_cov.get("views"), dict)
+                            and isinstance(loaded_cov.get("browser"), dict)):
+                        prior_coverage = loaded_cov
+                except (OSError, ValueError):
+                    prior_coverage = None
+        _LAYOUT_BUFFERS[layout_key] = initial_layout
     interrupted = False
+    coverage = {"info": {}, "unsupported": {}, "failed": {}}
+    if patterns:
+        coverage["wanted"] = frozenset(expected)
+    merged_expected = expected
     try:
+        # Old generated images cannot mask a failed view on a repeated run.
+        # Filtered --views runs only replace the selected views and merge layout.
+        if patterns:
+            expected_set = set(expected)
+            for path in outdir.glob("*.png"):
+                if path.stem in expected_set:
+                    path.unlink()
+            (outdir / capture.REPORT).unlink(missing_ok=True)
+        else:
+            standard = set(capture.expected_views())
+            for path in outdir.glob("*.png"):
+                if path.stem in standard or capture.VARIANT.fullmatch(path.stem):
+                    path.unlink()
+            for name in (capture.LAYOUT, capture.REPORT, "render-info.json"):
+                (outdir / name).unlink(missing_ok=True)
         info = _capture_views(session, outdir, modes, variants, toolbar, coverage)
     except KeyboardInterrupt:
         interrupted = True
         raise
     finally:
-        capture.write_coverage(outdir, coverage["info"], expected,
-                               coverage["unsupported"], coverage["failed"],
-                               interrupted=interrupted)
+        try:
+            with _LAYOUT_LOCK:
+                layout = dict(_LAYOUT_BUFFERS.get(layout_key) or {})
+            layout_path = outdir / capture.LAYOUT
+            if layout:
+                try:
+                    layout_path.write_text(
+                        json.dumps(layout, indent=1) + "\n", encoding="utf-8")
+                except OSError as exc:
+                    print(f"  note: could not write {capture.LAYOUT}: {exc}", flush=True)
+            else:
+                try:
+                    layout_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            # Merge unselected views from a compatible prior coverage report so
+            # refreshing a subset via --views keeps an existing full directory valid.
+            merged_unsupported = dict(coverage["unsupported"])
+            if patterns and prior_coverage is not None:
+                prior_browser = prior_coverage["browser"]
+                cur_info = coverage["info"]
+                env_keys = ("version", "os", "dpr", "outer")
+                if cur_info and all(prior_browser.get(k) == cur_info.get(k) for k in env_keys):
+                    expected_set = set(expected)
+                    kept_prior = []
+                    for name, record in prior_coverage["views"].items():
+                        if name in expected_set or not isinstance(record, dict):
+                            continue
+                        status = record.get("status")
+                        if status == "captured" and (outdir / f"{name}.png").is_file():
+                            kept_prior.append(name)
+                        elif status == "unsupported" and isinstance(record.get("reason"), str):
+                            kept_prior.append(name)
+                            merged_unsupported[name] = record["reason"]
+                    if kept_prior:
+                        combined = set(kept_prior) | expected_set
+                        ordered = [n for n in all_expected if n in combined]
+                        ordered.extend(n for n in kept_prior if n not in ordered)
+                        merged_expected = ordered
+            capture.write_coverage(outdir, coverage["info"], merged_expected,
+                                   merged_unsupported, coverage["failed"],
+                                   interrupted=interrupted)
+        finally:
+            with _LAYOUT_LOCK:
+                _LAYOUT_BUFFERS.pop(layout_key, None)
     if coverage["failed"]:
         # Said in full here: the coverage check below only names the views.
         raise CaptureError(capture.failure_summary(coverage["failed"]))
-    capture.validate_coverage(outdir, expected)
+    capture.validate_coverage(outdir, merged_expected)
     return info
 
 
@@ -2710,7 +2901,15 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
                    variants=None, toolbar=None, coverage=None):
     """Capture the standard set of views. Returns the browser info dict."""
     outdir.mkdir(parents=True, exist_ok=True)
-    session.setup_window()
+    main_scheme = [f"{mode}-{key}" for mode in modes
+                   for key in ("01-window", "02-urlbar", "03-findbar", "04-dialog")]
+    main_extras = ("extra-04-audio", "extra-05-muted", "extra-06-containers",
+                   "extra-07-many-tabs", "extra-08-private", "extra-09-compact",
+                   "extra-10-sidebar-bookmarks", "extra-11-sidebar-history",
+                   "extra-13-customize")
+    need_main = _want(coverage, *main_scheme, *main_extras)
+    if need_main:
+        session.setup_window()
     info = session.info()
     coverage["info"] = info
     print(f"  firefox {info['version']} ({info['os']}), dpr={info['dpr']}, "
@@ -2723,95 +2922,159 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
             "of unthemed Firefox")
 
     m = session.m
+    dark_active = False
+    # SETUP_TABS leaves tab index 1 (docs.html) selected with its URL shown.
+    # light-02-urlbar clears tab 1's address bar via FOCUS_URLBAR + BLUR_URLBAR,
+    # leaving it blank for light-03-findbar, light-04-dialog, and dark-01-window.
+    current_tab = 1
+    urlbar_cleared = False
+    seen_light = False
     for mode in modes:
+        want_mode = _want(coverage, f"{mode}-01-window", f"{mode}-02-urlbar",
+                          f"{mode}-03-findbar", f"{mode}-04-dialog")
+        if not want_mode:
+            if mode == "light":
+                seen_light = True
+            continue
         session.set_dark(mode == "dark")
+        dark_active = (mode == "dark")
         if mode == "dark":
             time.sleep(2.0)
 
-        _shot(m, outdir, f"{mode}-01-window", layout=True)
+        if mode == "dark" and seen_light and not urlbar_cleared and _want(
+                coverage, f"{mode}-01-window"):
+            m.script(FOCUS_URLBAR, ["firefox css theme"])
+            m.script(BLUR_URLBAR)
+            time.sleep(0.5)
+            urlbar_cleared = True
 
-        m.script(FOCUS_URLBAR, ["firefox css theme"])
-        time.sleep(1.0)
-        _shot(m, outdir, f"{mode}-02-urlbar", layout=True)
-        m.script(BLUR_URLBAR)
-        time.sleep(0.8)
+        if _want(coverage, f"{mode}-01-window"):
+            _shot(m, outdir, f"{mode}-01-window", layout=True)
 
-        # Find bars belong to a tab, and one that has already been used keeps
-        # state from that use. Light mode ran on the previous tab, so give dark
-        # its own never-opened find bar rather than reusing a dirty one.
-        m.script(SELECT_TAB, [1 if mode == "light" else 2])
-        time.sleep(1.0)
-        m.script(OPEN_FINDBAR)
-        time.sleep(1.2)
-        m.script(RESET_FINDBAR)
-        time.sleep(0.8)
-        _shot(m, outdir, f"{mode}-03-findbar", before=RESET_FINDBAR, layout=True)
-        m.script(CLOSE_FINDBAR)
-        time.sleep(0.6)
+        if _want(coverage, f"{mode}-02-urlbar"):
+            m.script(FOCUS_URLBAR, ["firefox css theme"])
+            time.sleep(1.0)
+            _shot(m, outdir, f"{mode}-02-urlbar", layout=True)
+            m.script(BLUR_URLBAR)
+            time.sleep(0.8)
+            if mode == "light":
+                urlbar_cleared = True
 
-        # The dialog draws itself, so note the window's layout before it opens.
-        _record_layout(m, outdir, f"{mode}-04-dialog")
-        # The window-modal prompt is a per-scheme view like the three above:
-        # its body is painted by its own document, and dark is where themes
-        # break it (see DIALOG_VIEW). Captured through its handoff file, not
-        # _shot -- no Marionette command may run while the dialog is up.
-        unsupported = _dialog_shot(session, outdir, f"{mode}-04-dialog")
-        if unsupported:
-            name = f"{mode}-04-dialog"
-            coverage["unsupported"][name] = unsupported
-            print(f"  unsupported {name}: {unsupported}", flush=True)
+        if mode == "light" and not urlbar_cleared and _want(
+                coverage, f"{mode}-03-findbar", f"{mode}-04-dialog"):
+            m.script(FOCUS_URLBAR, ["firefox css theme"])
+            m.script(BLUR_URLBAR)
+            time.sleep(0.5)
+            urlbar_cleared = True
+
+        target_tab = 1 if mode == "light" else 2
+        if _want(coverage, f"{mode}-03-findbar", f"{mode}-04-dialog") and (
+                current_tab != target_tab or coverage.get("wanted") is None):
+            # Find bars belong to a tab, and one that has already been used keeps
+            # state from that use. Light mode runs on tab 1 and dark on tab 2;
+            # dialogs open on the same tab even when the findbar shot is skipped.
+            m.script(SELECT_TAB, [target_tab])
+            time.sleep(1.0)
+            current_tab = target_tab
+
+        if _want(coverage, f"{mode}-03-findbar"):
+            m.script(OPEN_FINDBAR)
+            time.sleep(1.2)
+            m.script(RESET_FINDBAR)
+            time.sleep(0.8)
+            _shot(m, outdir, f"{mode}-03-findbar", before=RESET_FINDBAR, layout=True)
+            m.script(CLOSE_FINDBAR)
+            time.sleep(0.6)
+
+        if _want(coverage, f"{mode}-04-dialog"):
+            # The dialog draws itself, so note the window's layout before it opens.
+            _record_layout(m, outdir, f"{mode}-04-dialog")
+            # The window-modal prompt is a per-scheme view like the three above:
+            # its body is painted by its own document, and dark is where themes
+            # break it (see DIALOG_VIEW). Captured through its handoff file, not
+            # _shot -- no Marionette command may run while the dialog is up.
+            unsupported = _dialog_shot(session, outdir, f"{mode}-04-dialog")
+            if unsupported:
+                name = f"{mode}-04-dialog"
+                coverage["unsupported"][name] = unsupported
+                print(f"  unsupported {name}: {unsupported}", flush=True)
+        if mode == "light":
+            seen_light = True
 
     # Extra chrome states, captured once rather than per colour scheme: each is
     # about a distinct piece of UI appearing, not about light versus dark.
-    session.set_dark(False)
-    time.sleep(1.5)
+    if _want(coverage, *main_extras):
+        if dark_active or coverage.get("wanted") is None:
+            session.set_dark(False)
+            time.sleep(1.5)
 
-    # Set the same attributes Firefox uses for playing/muted tabs. This is a
-    # CSS state fixture: OS audio devices are absent on many CI machines, and
-    # playback failure must not turn an audio screenshot into an ordinary tab.
-    m.script(OPEN_AUDIO_TAB, [session.urls["audio.html"]])
-    time.sleep(2.0)
-    _capture_audio_views(m, outdir)
-    info["audioIndicators"] = "controlled playing and muted tab attributes"
+    # Audio tab, container tabs, and the overflowing tab strip remain open for
+    # subsequent main-window views (containers, many-tabs, compact, sidebars,
+    # customize), so establish those tabs whenever any dependent view is
+    # selected to keep filtered captures pixel-identical to full runs.
+    later_main = ("extra-07-many-tabs", "extra-09-compact",
+                  "extra-10-sidebar-bookmarks", "extra-11-sidebar-history",
+                  "extra-13-customize")
+    want_audio_views = _want(coverage, "extra-04-audio", "extra-05-muted")
+    if want_audio_views or _want(coverage, "extra-06-containers", *later_main):
+        # Set the same attributes Firefox uses for playing/muted tabs. This is a
+        # CSS state fixture: OS audio devices are absent on many CI machines, and
+        # playback failure must not turn an audio screenshot into an ordinary tab.
+        m.script(OPEN_AUDIO_TAB, [session.urls["audio.html"]])
+        time.sleep(2.0)
+        if want_audio_views:
+            _capture_audio_views(m, outdir, wanted=coverage.get("wanted"))
+            info["audioIndicators"] = "controlled playing and muted tab attributes"
+        else:
+            m.script(SET_AUDIO_STATE, [None])
 
-    # Container tabs: each carries an identity colour along the tab and an
-    # identity label in the address bar, both of which themes style and neither
-    # of which appears in an ordinary window.
-    containers = m.script(CONTAINER_TABS, [session.urls["docs.html"]])
-    time.sleep(3.0)
-    if containers:
-        _shot(m, outdir, "extra-06-containers", layout=True)
-    else:
-        print("  note: no container identities available; skipping that view", flush=True)
+    if _want(coverage, "extra-06-containers", *later_main):
+        # Container tabs: each carries an identity colour along the tab and an
+        # identity label in the address bar, both of which themes style and neither
+        # of which appears in an ordinary window.
+        containers = m.script(CONTAINER_TABS, [session.urls["docs.html"]])
+        time.sleep(3.0)
+        if _want(coverage, "extra-06-containers"):
+            if containers:
+                _shot(m, outdir, "extra-06-containers", layout=True)
+            else:
+                print("  note: no container identities available; skipping that view", flush=True)
 
-    # Enough tabs to overflow the strip, which brings out the scroll controls
-    # and the shrunken tab layout.
-    m.script(MANY_TABS, [session.urls["docs.html"], 18])
-    time.sleep(3.0)
-    _shot(m, outdir, "extra-07-many-tabs", before=PIN_TABSTRIP, layout=True)
+    if _want(coverage, *later_main):
+        # Enough tabs to overflow the strip, which brings out the scroll controls
+        # and the shrunken tab layout.
+        m.script(MANY_TABS, [session.urls["docs.html"], 18])
+        time.sleep(3.0)
+        if _want(coverage, "extra-07-many-tabs"):
+            _shot(m, outdir, "extra-07-many-tabs", before=PIN_TABSTRIP, layout=True)
 
     # A private window is a separate window with its own styling; plenty of
     # themes style it and never look at it again.
-    _capture_private_view(session, outdir, coverage)
+    if _want(coverage, "extra-08-private"):
+        _capture_private_view(session, outdir, coverage)
 
     # Density, direction, the sidebar and customize mode are in-window states
     # of the same browser, captured once each. Every one restores what it
     # changed so the next view starts from the same place.
-    m.script(SET_DENSITY, [1])
-    time.sleep(1.5)
-    _shot(m, outdir, "extra-09-compact", before=PIN_TABSTRIP, layout=True)
-    m.script(SET_DENSITY, [0])
-    time.sleep(1.0)
+    if _want(coverage, "extra-09-compact"):
+        m.script(SET_DENSITY, [1])
+        time.sleep(1.5)
+        _shot(m, outdir, "extra-09-compact", before=PIN_TABSTRIP, layout=True)
+        m.script(SET_DENSITY, [0])
+        time.sleep(1.0)
 
-    for panel, name in (("viewBookmarksSidebar", "extra-10-sidebar-bookmarks"),
-                        ("viewHistorySidebar", "extra-11-sidebar-history")):
-        if _open_sidebar_panel(m, panel):
-            _shot(m, outdir, name, before=PIN_TABSTRIP, layout=True)
-        else:
-            print(f"  note: {panel} unavailable here; skipping that view",
-                  flush=True)
-    m.script(HIDE_SIDEBAR)
-    time.sleep(1.0)
+    if _want(coverage, "extra-10-sidebar-bookmarks", "extra-11-sidebar-history"):
+        for panel, name in (("viewBookmarksSidebar", "extra-10-sidebar-bookmarks"),
+                            ("viewHistorySidebar", "extra-11-sidebar-history")):
+            if not _want(coverage, name):
+                continue
+            if _open_sidebar_panel(m, panel):
+                _shot(m, outdir, name, before=PIN_TABSTRIP, layout=True)
+            else:
+                print(f"  note: {panel} unavailable here; skipping that view",
+                      flush=True)
+        m.script(HIDE_SIDEBAR)
+        time.sleep(1.0)
 
     # Current Firefox ignores intl.uidirection entirely -- the pref reaches the
     # profile and the chrome stays LTR (measured, not assumed). The supported
@@ -2819,20 +3082,22 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
     # right-to-left, applied at startup in a short dedicated session. Labels
     # come out in Firefox's fake-bidi lettering by design; the point of the
     # view is the mirrored layout, not the strings.
-    with session.capture_session(extra_prefs='user_pref("intl.l10n.pseudo", "bidi");\n') as rtl:
-        rtl.setup_window()
-        if rtl.m.script(GET_DIRECTION) == "rtl":
-            _shot(rtl.m, outdir, "extra-12-rtl", before=SYNC_TAB_LABEL_OVERFLOW, layout=True)
-        else:
-            print("  note: chrome did not come up RTL; skipping that view", flush=True)
+    if _want(coverage, "extra-12-rtl"):
+        with session.capture_session(extra_prefs='user_pref("intl.l10n.pseudo", "bidi");\n') as rtl:
+            rtl.setup_window()
+            if rtl.m.script(GET_DIRECTION) == "rtl":
+                _shot(rtl.m, outdir, "extra-12-rtl", before=SYNC_TAB_LABEL_OVERFLOW, layout=True)
+            else:
+                print("  note: chrome did not come up RTL; skipping that view", flush=True)
 
-    if m.script(ENTER_CUSTOMIZE):
-        time.sleep(2.5)
-        _shot(m, outdir, "extra-13-customize", before=PIN_TABSTRIP, layout=True)
-        m.script(EXIT_CUSTOMIZE)
-        time.sleep(2.0)
-    else:
-        print("  note: customize mode unavailable; skipping that view", flush=True)
+    if _want(coverage, "extra-13-customize"):
+        if m.script(ENTER_CUSTOMIZE):
+            time.sleep(2.5)
+            _shot(m, outdir, "extra-13-customize", before=PIN_TABSTRIP, layout=True)
+            m.script(EXIT_CUSTOMIZE)
+            time.sleep(2.0)
+        else:
+            print("  note: customize mode unavailable; skipping that view", flush=True)
 
     # Vertical tabs and a customised toolbar both leave the window changed in
     # ways that do not undo, so each gets its own short Session rather than
@@ -2841,60 +3106,69 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
     # CustomizableUI.reset() does not restore a nav bar that has overflowed --
     # measured at 1.0% of pixels on Firefox 153 and 2.8% on ESR 140, with the
     # placements reading as default the whole time.
-    with session.capture_session() as vt:
-        vt.setup_window()
-        vt.m.script(ENABLE_VERTICAL_TABS)
-        time.sleep(2.5)
-        state = vt.m.script(VERTICAL_TABS_STATE) or {}
-        # Not "taller than wide": at this window size ESR's strip is 242x227,
-        # so that test would skip a view that is working perfectly. The
-        # relocation into #vertical-tabs is the real signal, and a non-zero
-        # width rules out the hidden-sidebar state, which keeps orient=vertical
-        # while rendering no strip at all.
-        if (state.get("orient") == "vertical"
-                and state.get("parent") == "vertical-tabs"
-                and state.get("width")):
-            _shot(vt.m, outdir, "extra-14-vertical-tabs", layout=True)
-        else:
-            version = re.match(r"\d+", str(info.get("version", "")))
-            if version and int(version[0]) < 133:
-                coverage["unsupported"]["extra-14-vertical-tabs"] = "Firefox before 133"
-                print("  unsupported extra-14-vertical-tabs: Firefox before 133", flush=True)
+    if _want(coverage, "extra-14-vertical-tabs"):
+        with session.capture_session() as vt:
+            vt.setup_window()
+            vt.m.script(ENABLE_VERTICAL_TABS)
+            time.sleep(2.5)
+            state = vt.m.script(VERTICAL_TABS_STATE) or {}
+            # Not "taller than wide": at this window size ESR's strip is 242x227,
+            # so that test would skip a view that is working perfectly. The
+            # relocation into #vertical-tabs is the real signal, and a non-zero
+            # width rules out the hidden-sidebar state, which keeps orient=vertical
+            # while rendering no strip at all.
+            if (state.get("orient") == "vertical"
+                    and state.get("parent") == "vertical-tabs"
+                    and state.get("width")):
+                _shot(vt.m, outdir, "extra-14-vertical-tabs", layout=True)
             else:
-                print("  note: vertical tabs unavailable on this Firefox "
-                      "(needs 133+); skipping that view", flush=True)
+                version = re.match(r"\d+", str(info.get("version", "")))
+                if version and int(version[0]) < 133:
+                    coverage["unsupported"]["extra-14-vertical-tabs"] = "Firefox before 133"
+                    print("  unsupported extra-14-vertical-tabs: Firefox before 133", flush=True)
+                else:
+                    print("  note: vertical tabs unavailable on this Firefox "
+                          "(needs 133+); skipping that view", flush=True)
 
-    with session.capture_session() as tb:
-        tb.setup_window()
-        result = tb.m.script(APPLY_TOOLBAR, [toolbar or default_toolbar_ops()])
-        if result and result.get("applied"):
-            if result.get("unknown"):
-                print(f"  note: no such toolbar widget: "
-                      f"{', '.join(result['unknown'])}", flush=True)
-            if result.get("overflowing"):
-                print("  note: the nav bar overflowed, so some widgets are "
-                      "behind the chevron rather than visible", flush=True)
-            time.sleep(2.0)
-            _shot(tb.m, outdir, "extra-15-toolbar", before=PIN_TABSTRIP, layout=True)
-        else:
-            print("  note: could not rearrange the toolbar; skipping that view",
-                  flush=True)
+    if _want(coverage, "extra-15-toolbar"):
+        with session.capture_session() as tb:
+            tb.setup_window()
+            result = tb.m.script(APPLY_TOOLBAR, [toolbar or default_toolbar_ops()])
+            if result and result.get("applied"):
+                if result.get("unknown"):
+                    print(f"  note: no such toolbar widget: "
+                          f"{', '.join(result['unknown'])}", flush=True)
+                if result.get("overflowing"):
+                    print("  note: the nav bar overflowed, so some widgets are "
+                          "behind the chevron rather than visible", flush=True)
+                time.sleep(2.0)
+                _shot(tb.m, outdir, "extra-15-toolbar", before=PIN_TABSTRIP, layout=True)
+            else:
+                print("  note: could not rearrange the toolbar; skipping that view",
+                      flush=True)
 
-    with session.capture_session() as sf:
-        sf.setup_window()
-        _capture_surface_views(sf, outdir, modes, coverage)
+    surface_views = [f"{mode}-{key}" for mode in modes
+                     for key in ("05-toolbar-hover", "06-search-engine", "07-search-menu",
+                                 "08-app-menu", "09-extensions-panel", "10-account-panel",
+                                 "11-settings")]
+    if _want(coverage, *surface_views):
+        with session.capture_session() as sf:
+            sf.setup_window()
+            _capture_surface_views(sf, outdir, modes, coverage)
 
     # After the surface views on purpose. Their panels are photographed from
     # the screen and close when Firefox loses focus, so nothing that moves
     # focus about runs ahead of them.
-    with session.capture_session() as uf:
-        uf.setup_window()
-        _capture_unfocused_views(uf, outdir, modes, coverage)
+    if _want(coverage, *(f"{mode}-12-unfocused" for mode in modes)):
+        with session.capture_session() as uf:
+            uf.setup_window()
+            _capture_unfocused_views(uf, outdir, modes, coverage)
 
     # Last of the sessions that need the window focused, for the same reason.
-    with session.capture_session(extra_prefs=URLBAR_RESULTS_PREFS) as ur:
-        ur.setup_window()
-        _capture_urlbar_results_views(ur, outdir, modes, coverage)
+    if _want(coverage, *(f"{mode}-13-urlbar-results" for mode in modes)):
+        with session.capture_session(extra_prefs=URLBAR_RESULTS_PREFS) as ur:
+            ur.setup_window()
+            _capture_urlbar_results_views(ur, outdir, modes, coverage)
 
     # Optional stylesheets, one capture per variant. Loaded live as a user
     # sheet by file URI -- relative url()s inside the sheet keep resolving --
@@ -2908,10 +3182,12 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
     # a container identity stripe, with the stylesheet's effect somewhere
     # underneath. These captures are the ones a theme's README shows off, so
     # they get a clean window.
-    if variants:
+    selected_variants = [(slug, sheets) for slug, sheets in sorted((variants or {}).items())
+                         if _want(coverage, "variant-" + slug)]
+    if selected_variants:
         with session.capture_session() as vr:
             vr.setup_window()
-            for slug, sheets in sorted(variants.items()):
+            for slug, sheets in selected_variants:
                 # A value may be one sheet or several: a combo loads them
                 # together, the way a user stacking install options would.
                 for sheet in ([sheets] if isinstance(sheets, Path) else sheets):
@@ -2973,7 +3249,13 @@ def _record_layout(m, outdir: Path, name: str):
     except MarionetteError as exc:
         print(f"  note: could not record the layout of {name}: {str(exc)[:80]}", flush=True)
         return
-    path = outdir / capture.LAYOUT
+    key = Path(outdir).resolve()
+    with _LAYOUT_LOCK:
+        buf = _LAYOUT_BUFFERS.get(key)
+        if buf is not None:
+            buf[name] = state
+            return
+    path = Path(outdir) / capture.LAYOUT
     try:
         layout = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     except ValueError:
@@ -3422,8 +3704,8 @@ def capture_live(session, outdir: Path, urls, modes=("light", "dark"), settle=6.
         # Wait for the tab to stop reporting itself busy, then let the page
         # settle. _shot additionally waits for two identical frames, which
         # covers late-loading images without needing to understand the page.
-        deadline = time.time() + 45
-        while time.time() < deadline:
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
             time.sleep(1.0)
             if not m.script(PAGE_TITLE).get("busy"):
                 break

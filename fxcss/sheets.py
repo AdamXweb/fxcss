@@ -38,19 +38,16 @@ from .style import plural as _pl, rgb as _rgb
 EXCLUSIVE_SHARE = 0.8
 
 WHITESPACE = re.compile(r"\s+")
+COMMENT_OR_STRING = re.compile(
+    r'/\*.*?(?:\*/|\Z)'
+    r'|"[^"\\\n]*(?:\\.[^"\\\n]*)*(?:"|(?=\n)|\\?\Z)'
+    r"|\'[^\'\\\n]*(?:\\.[^\'\\\n]*)*(?:\'|(?=\n)|\\?\Z)",
+    re.S)
 
 
 def _strip_comments(text):
-    out, i, n = [], 0, len(text)
-    while i < n:
-        if text.startswith("/*", i):
-            end = text.find("*/", i + 2)
-            i = n if end == -1 else end + 2
-            out.append(" ")
-        else:
-            out.append(text[i])
-            i += 1
-    return "".join(out)
+    return COMMENT_OR_STRING.sub(
+        lambda m: " " if m.group(0).startswith("/*") else m.group(0), text)
 
 
 def _tidy(text):
@@ -68,11 +65,23 @@ def _tidy_selector(text):
     """
     out, depth = [], 0
     quote = None
-    for i, char in enumerate(text):
+    i, n = 0, len(text)
+    while i < n:
+        char = text[i]
         if quote:
             out.append(char)
-            if char == quote:
+            if char == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if char == quote or char == "\n":
                 quote = None
+            i += 1
+            continue
+        if char == "\\" and i + 1 < n:
+            out.append(char)
+            out.append(text[i + 1])
+            i += 2
             continue
         if char in "\"'":
             quote = char
@@ -84,9 +93,60 @@ def _tidy_selector(text):
             # `~=` never reaches here: it only occurs inside [ ], where depth
             # is above zero.
             out.append(f" {char} ")
+            i += 1
             continue
         out.append(char)
+        i += 1
     return _tidy("".join(out))
+
+
+def _split_selectors(rule):
+    """Split a selector list on top-level commas, respecting (), [], escapes and strings."""
+    parts, buf, depth, quote = [], [], 0, None
+    i, n = 0, len(rule)
+    while i < n:
+        char = rule[i]
+        if quote:
+            buf.append(char)
+            if char == "\\" and i + 1 < n:
+                buf.append(rule[i + 1])
+                i += 2
+                continue
+            if char == quote or char == "\n":
+                quote = None
+        elif char == "\\" and i + 1 < n:
+            buf.append(char)
+            buf.append(rule[i + 1])
+            i += 2
+            continue
+        elif char in "\"'":
+            quote = char
+            buf.append(char)
+        elif char in "([":
+            depth += 1
+            buf.append(char)
+        elif char in ")]":
+            depth = max(depth - 1, 0)
+            buf.append(char)
+        elif char == "," and depth == 0:
+            sel = _tidy_selector("".join(buf))
+            if sel:
+                parts.append(sel)
+            buf = []
+        else:
+            buf.append(char)
+        i += 1
+    sel = _tidy_selector("".join(buf))
+    if sel:
+        parts.append(sel)
+    return tuple(parts)
+
+
+def _push_rule(stack, header):
+    if not header or header.startswith("@"):
+        stack.append([_tidy(header) if header else "", (), None])
+        return
+    stack.append(["style " + _tidy_selector(header), _split_selectors(header), None])
 
 
 def _record(out, stack, buffer):
@@ -95,27 +155,25 @@ def _record(out, stack, buffer):
     Only inside a style rule: a `;` directly inside an @media block is a
     stray, and one at the top level is an @import or @namespace.
     """
-    text = _tidy("".join(buffer))
-    if not text or ":" not in text or not stack:
+    if not stack:
         return
-    rule = stack[-1]
-    if not rule or rule.startswith("@"):
+    frame = stack[-1]
+    selectors = frame[1]
+    if not selectors:
+        return
+    text = _tidy("".join(buffer))
+    if not text or ":" not in text:
         return
     prop, _, value = text.partition(":")
     prop, value = _tidy(prop), _tidy(value)
     if not prop or not value:
         return
-    # Both conditions and enclosing style rules are part of the address.
-    # Dropping .x from `.x { & > #a { ... } }` would make it conflict with
-    # the same child under .y. Keep parents as context rather than trying to
-    # expand native nesting (including selector lists and implicit &).
-    context = tuple(_tidy(entry) if entry.startswith("@")
-                    else "style " + _tidy_selector(entry)
-                    for entry in stack[:-1])
-    for selector in rule.split(","):
-        selector = _tidy_selector(selector)
-        if selector:
-            out[(context, selector, prop)] = value
+    context = frame[2]
+    if context is None:
+        context = tuple(entry[0] for entry in stack[:-1])
+        frame[2] = context
+    for selector in selectors:
+        out[(context, selector, prop)] = value
 
 
 def declarations(text):
@@ -141,15 +199,20 @@ def declarations(text):
                 buffer.append(text[i + 1])
                 i += 2
                 continue
-            if char == quote:
+            if char == quote or char == "\n":
                 quote = None
             i += 1
+            continue
+        if char == "\\" and i + 1 < n:
+            buffer.append(char)
+            buffer.append(text[i + 1])
+            i += 2
             continue
         if char in "\"'":
             quote = char
             buffer.append(char)
         elif char == "{":
-            stack.append(_tidy("".join(buffer)))
+            _push_rule(stack, _tidy("".join(buffer)))
             buffer = []
         elif char == "}":
             _record(out, stack, buffer)      # a last declaration may have no ;
@@ -215,11 +278,14 @@ HEX_COLOUR = re.compile(r"(#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8}))(?:\s*!imp
                         re.I)
 
 
-def contested(sheets):
+def contested(sheets, _decls=None):
     """{sheet: {key: value}}: each sheet's declarations that some other sheet
     among `sheets` sets differently -- the part of it that the others would
     replace, or that would replace theirs."""
-    decls = {sheet: read_declarations(sheet) for sheet in sheets}
+    decls = ({sheet: _decls[sheet] if sheet in _decls else read_declarations(sheet)
+              for sheet in sheets}
+             if _decls is not None else
+             {sheet: read_declarations(sheet) for sheet in sheets})
     keys = set()
     for i, first in enumerate(sheets):
         for second in sheets[i + 1:]:
@@ -232,7 +298,7 @@ def is_colour(value):
     return bool(HEX_COLOUR.fullmatch(value))
 
 
-def palettes(sheets, limit=4, apart=48):
+def palettes(sheets, limit=4, apart=48, _decls=None, _contested=None):
     """Each sheet's most-used colours where it clashes with the others.
 
     `sheets` are paths; returns {path: [hex, ...]}, most-used first, at most
@@ -243,7 +309,9 @@ def palettes(sheets, limit=4, apart=48):
     `var(--x)` or `color-mix()` would show a colour the theme never uses.
     """
     out = {}
-    for sheet, decls in contested(sheets).items():
+    apart_sq = apart ** 2
+    clashes = _contested if _contested is not None else contested(sheets, _decls=_decls)
+    for sheet, decls in clashes.items():
         counts, order = {}, []
         for value in decls.values():
             match = HEX_COLOUR.fullmatch(value)
@@ -252,11 +320,12 @@ def palettes(sheets, limit=4, apart=48):
                 if colour not in counts:
                     order.append(colour)
                 counts[colour] = counts.get(colour, 0) + 1
-        taken = []
+        taken, taken_rgb = [], []
         for colour in sorted(order, key=lambda c: -counts[c]):
             rgb = _rgb(colour)
-            if all(sum((a - b) ** 2 for a, b in zip(rgb, _rgb(t))) >= apart ** 2 for t in taken):
+            if all(sum((a - b) ** 2 for a, b in zip(rgb, t)) >= apart_sq for t in taken_rgb):
                 taken.append(colour)
+                taken_rgb.append(rgb)
             if len(taken) == limit:
                 break
         out[sheet] = taken
@@ -298,13 +367,16 @@ def overridden(report):
     return report["a"] if report["share_a"] >= report["share_b"] else report["b"]
 
 
-def conflicts(sheets):
+def conflicts(sheets, _decls=None):
     """Every overlapping pair among these sheets, worst first.
 
     `sheets` are paths. Pairs with nothing in common are left out entirely,
     so an empty result means "nothing to say", which is the common case.
     """
-    parsed = [(Path(sheet).stem, read_declarations(sheet)) for sheet in sheets]
+    parsed = [(Path(sheet).stem,
+               _decls[sheet] if (_decls is not None and sheet in _decls)
+               else read_declarations(sheet))
+              for sheet in sheets]
     found = []
     for i, first in enumerate(parsed):
         for second in parsed[i + 1:]:
