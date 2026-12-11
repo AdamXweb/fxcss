@@ -1,0 +1,32 @@
+name: Website Firefox CSS updates
+
+# fxcss.com/cssupdate tracks Firefox browser UI classes, IDs, and custom
+# properties from current ESR through Stable and upcoming Beta. The site lives
+# on the `website` branch, whose Refresh Firefox CSS updates workflow rebuilds
+# and verifies the dataset from Mozilla's release archives.
+#
+# GitHub only runs `schedule:` triggers from the default branch (`main`), so
+# this workflow dispatches `refresh-firefox-updates.yml` on `website` twice a
+# week (after Mozilla's Tuesday releases and late-week Beta builds).
+
+on:
+  schedule:
+    # Tuesdays and Fridays at 09:00 UTC
+    - cron: '0 9 * * 2,5'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    if: github.repository == 'AdamXweb/fxcss'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start Refresh Firefox CSS updates on the website branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run refresh-firefox-updates.yml --repo "$GITHUB_REPOSITORY" --ref website
