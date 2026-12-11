@@ -278,6 +278,9 @@ user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
 user_pref("app.update.auto", false);
 user_pref("app.update.enabled", false);
 user_pref("extensions.update.enabled", false);
+// Keep about:addons offline and deterministic (no remote recommendations).
+user_pref("extensions.htmlaboutaddons.recommendations.enabled", false);
+user_pref("extensions.getAddons.showPane", false);
 
 // Promos and rollout-gated features add toolbar items that come and go with
 // Mozilla's campaigns. Left enabled they can differ between two runs and show
@@ -698,15 +701,35 @@ class Session:
         env["MOZ_REMOTE_ALLOW_SYSTEM_ACCESS"] = "1"
         # Chrome UI does not paint in headless mode.
         env.pop("MOZ_HEADLESS", None)
+        workdir = getattr(self, "workdir", None)
+        if sys.platform == "darwin" and workdir is not None:
+            # Isolate Firefox's application data directories inside workdir on
+            # macOS instead of touching ~/Library/Application Support/Firefox
+            # (which may be absent or TCC-restricted, causing a modal "Profile
+            # Missing" dialog). Using MOZ_APP_DATA / MOZ_LOCAL_APP_DATA rather
+            # than CFFIXED_USER_HOME avoids macOS creating delete-protected
+            # Downloads/Library ACL folders and leaves ~/Downloads intact.
+            app_data = workdir / "app-data"
+            local_data = workdir / "local-app-data"
+            app_data.mkdir(exist_ok=True)
+            local_data.mkdir(exist_ok=True)
+            env["MOZ_APP_DATA"] = str(app_data)
+            env["MOZ_LOCAL_APP_DATA"] = str(local_data)
         cmd = [self.firefox, "--profile", str(self.profile), *LAUNCH_FLAGS,
                "--new-window", "about:blank"]
         if sys.platform == "win32":
             # firefox.exe is a launcher on Windows. Keep it alive until its
             # browser exits so cleanup cannot race the browser's shutdown.
             cmd.append("-wait-for-browser")
+        stderr_log = (workdir / "firefox-stderr.log") if workdir is not None else None
         try:
-            self.proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL,
-                                         stderr=subprocess.DEVNULL)
+            if stderr_log is not None:
+                with stderr_log.open("wb") as err:
+                    self.proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL,
+                                                 stderr=err)
+            else:
+                self.proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL,
+                                             stderr=subprocess.DEVNULL)
         except OSError as exc:
             raise MarionetteError(
                 f"could not launch Firefox {self.firefox!r}: {exc}; "
@@ -715,8 +738,22 @@ class Session:
         try:
             self.m.connect(process=self.proc)
         except MarionetteError as exc:
+            detail = ""
+            if stderr_log is not None:
+                try:
+                    with stderr_log.open("rb") as err_f:
+                        err_f.seek(0, os.SEEK_END)
+                        size = err_f.tell()
+                        err_f.seek(max(0, size - 8192))
+                        raw = err_f.read().decode("utf-8", errors="replace").strip()
+                    if raw:
+                        lines = [line.strip() for line in raw.splitlines() if line.strip()]
+                        snippet = " | ".join(lines[-5:])[-400:]
+                        detail = f" (stderr: {snippet})"
+                except OSError:
+                    pass
             raise MarionetteError(
-                f"could not start Firefox {self.firefox!r}: {exc}. "
+                f"could not start Firefox {self.firefox!r}: {exc}{detail}. "
                 "Try running that binary directly to inspect its startup output, "
                 "or select another build with --firefox") from exc
         self.m.set_context("chrome")
@@ -2203,6 +2240,7 @@ const win = Services.wm.getMostRecentWindow("navigator:browser");
   // shows it, and a panel's translucent edge shows the page behind it.
   win._fxcssBeforeSettings = win.gBrowser.selectedTab;
   const tab = win.gBrowser.addTab("about:preferences", {triggeringPrincipal: sp});
+  win._fxcssSettingsTab = tab;
   win.gBrowser.selectedTab = tab;
   for (let i = 0; i < 100; i++) {
     const doc = tab.linkedBrowser.contentDocument;
@@ -2220,13 +2258,50 @@ const win = Services.wm.getMostRecentWindow("navigator:browser");
 
 CLOSE_SETTINGS = """
 const win = Services.wm.getMostRecentWindow("navigator:browser");
-const tab = win.gBrowser.selectedTab;
+const tab = win._fxcssSettingsTab || win.gBrowser.selectedTab;
 const previous = win._fxcssBeforeSettings;
-if (tab.linkedBrowser.currentURI.spec.startsWith("about:preferences")) {
+if (tab && !tab.closing && (tab === win._fxcssSettingsTab || tab.linkedBrowser.currentURI.spec.startsWith("about:preferences"))) {
   if (previous && !previous.closing) { win.gBrowser.selectedTab = previous; }
   win.gBrowser.removeTab(tab, {animate: false});
 }
+delete win._fxcssSettingsTab;
 delete win._fxcssBeforeSettings;
+return win.gBrowser.selectedTab === previous;
+"""
+
+OPEN_ADDONS = """
+const done = arguments[arguments.length - 1];
+const win = Services.wm.getMostRecentWindow("navigator:browser");
+(async () => {
+  const sleep = ms => new Promise(resolve => win.setTimeout(resolve, ms));
+  const sp = Services.scriptSecurityManager.getSystemPrincipal();
+  win._fxcssBeforeAddons = win.gBrowser.selectedTab;
+  const tab = win.gBrowser.addTab("about:addons", {triggeringPrincipal: sp});
+  win._fxcssAddonsTab = tab;
+  win.gBrowser.selectedTab = tab;
+  for (let i = 0; i < 100; i++) {
+    const doc = tab.linkedBrowser.contentDocument;
+    if (doc && doc.readyState === "complete" && doc.querySelector("addon-list, recommended-addon-list, .addon-list-empty, message-bar, moz-page-nav")) {
+      await sleep(1000);
+      if (doc.activeElement && doc.activeElement !== doc.body) { doc.activeElement.blur(); }
+      return done(true);
+    }
+    await sleep(100);
+  }
+  done(false);
+})().catch(e => done(String(e)));
+"""
+
+CLOSE_ADDONS = """
+const win = Services.wm.getMostRecentWindow("navigator:browser");
+const tab = win._fxcssAddonsTab || win.gBrowser.selectedTab;
+const previous = win._fxcssBeforeAddons;
+if (tab && !tab.closing && (tab === win._fxcssAddonsTab || tab.linkedBrowser.currentURI.spec.startsWith("about:addons"))) {
+  if (previous && !previous.closing) { win.gBrowser.selectedTab = previous; }
+  win.gBrowser.removeTab(tab, {animate: false});
+}
+delete win._fxcssAddonsTab;
+delete win._fxcssBeforeAddons;
 return win.gBrowser.selectedTab === previous;
 """
 
@@ -2507,20 +2582,38 @@ def _capture_surface_views(session, outdir, modes, coverage):
     print(f"  surface views: window {size[0]}x{size[1]}", flush=True)
     time.sleep(1.5)
     for mode in modes:
-        if not _want(coverage, f"{mode}-11-settings"):
+        want_settings = _want(coverage, f"{mode}-11-settings")
+        want_addons = _want(coverage, f"{mode}-14-addons")
+        if not want_settings and not want_addons:
             continue
         session.set_dark(mode == "dark")
         time.sleep(2.0)
-        if m.async_script(OPEN_SETTINGS) is True:
-            ref = _element_ref(m, "selected-browser")
-            if ref:
-                _shot(m, outdir, f"{mode}-11-settings", element=ref)
-            if not m.script(CLOSE_SETTINGS):
-                print("  warning: could not return to the original tab after Settings; "
-                      "later views may show a different tab", flush=True)
-            time.sleep(0.8)
-        else:
-            print("  note: Settings did not open; skipping that view", flush=True)
+        if want_settings:
+            try:
+                if m.async_script(OPEN_SETTINGS) is True:
+                    ref = _element_ref(m, "selected-browser")
+                    if ref:
+                        _shot(m, outdir, f"{mode}-11-settings", element=ref)
+                else:
+                    print("  note: Settings did not open; skipping that view", flush=True)
+            finally:
+                if not m.script(CLOSE_SETTINGS):
+                    print("  warning: could not return to the original tab after Settings; "
+                          "later views may show a different tab", flush=True)
+                time.sleep(0.8)
+        if want_addons:
+            try:
+                if m.async_script(OPEN_ADDONS) is True:
+                    ref = _element_ref(m, "selected-browser")
+                    if ref:
+                        _shot(m, outdir, f"{mode}-14-addons", element=ref)
+                else:
+                    print("  note: Add-ons Manager did not open; skipping that view", flush=True)
+            finally:
+                if not m.script(CLOSE_ADDONS):
+                    print("  warning: could not return to the original tab after Add-ons; "
+                          "later views may show a different tab", flush=True)
+                time.sleep(0.8)
 
     screen_problem = None
     checked_screen = False
@@ -2906,7 +2999,8 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
     main_extras = ("extra-04-audio", "extra-05-muted", "extra-06-containers",
                    "extra-07-many-tabs", "extra-08-private", "extra-09-compact",
                    "extra-10-sidebar-bookmarks", "extra-11-sidebar-history",
-                   "extra-13-customize")
+                   "extra-13-customize", "extra-16-sidebar-bookmarks-dark",
+                   "extra-17-sidebar-history-dark", "extra-18-customize-dark")
     need_main = _want(coverage, *main_scheme, *main_extras)
     if need_main:
         session.setup_window()
@@ -3014,7 +3108,8 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
     # selected to keep filtered captures pixel-identical to full runs.
     later_main = ("extra-07-many-tabs", "extra-09-compact",
                   "extra-10-sidebar-bookmarks", "extra-11-sidebar-history",
-                  "extra-13-customize")
+                  "extra-13-customize", "extra-16-sidebar-bookmarks-dark",
+                  "extra-17-sidebar-history-dark", "extra-18-customize-dark")
     want_audio_views = _want(coverage, "extra-04-audio", "extra-05-muted")
     if want_audio_views or _want(coverage, "extra-06-containers", *later_main):
         # Set the same attributes Firefox uses for playing/muted tabs. This is a
@@ -3076,6 +3171,26 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
         m.script(HIDE_SIDEBAR)
         time.sleep(1.0)
 
+    # Dark-mode sidebars run before Customize mode so EXIT_CUSTOMIZE cannot
+    # disturb #urlbar's textoverflow fade state on the active container tab.
+    if _want(coverage, "extra-16-sidebar-bookmarks-dark", "extra-17-sidebar-history-dark"):
+        session.set_dark(True)
+        time.sleep(2.0)
+        for panel, name in (("viewBookmarksSidebar", "extra-16-sidebar-bookmarks-dark"),
+                            ("viewHistorySidebar", "extra-17-sidebar-history-dark")):
+            if not _want(coverage, name):
+                continue
+            if _open_sidebar_panel(m, panel):
+                _shot(m, outdir, name, before=PIN_TABSTRIP, layout=True)
+            else:
+                print(f"  note: {panel} unavailable here; skipping that view",
+                      flush=True)
+        m.script(HIDE_SIDEBAR)
+        time.sleep(1.0)
+        session.set_dark(False)
+        if _want(coverage, "extra-13-customize"):
+            time.sleep(1.5)
+
     # Current Firefox ignores intl.uidirection entirely -- the pref reaches the
     # profile and the chrome stays LTR (measured, not assumed). The supported
     # lever is pseudo-localisation: intl.l10n.pseudo="bidi" builds the chrome
@@ -3099,6 +3214,18 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
         else:
             print("  note: customize mode unavailable; skipping that view", flush=True)
 
+    if _want(coverage, "extra-18-customize-dark"):
+        session.set_dark(True)
+        time.sleep(2.0)
+        if m.script(ENTER_CUSTOMIZE):
+            time.sleep(2.5)
+            _shot(m, outdir, "extra-18-customize-dark", before=PIN_TABSTRIP, layout=True)
+            m.script(EXIT_CUSTOMIZE)
+            time.sleep(2.0)
+        else:
+            print("  note: customize mode unavailable; skipping that view", flush=True)
+        session.set_dark(False)
+
     # Vertical tabs and a customised toolbar both leave the window changed in
     # ways that do not undo, so each gets its own short Session rather than
     # contaminating everything captured after it. Turning vertical tabs back off
@@ -3106,7 +3233,7 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
     # CustomizableUI.reset() does not restore a nav bar that has overflowed --
     # measured at 1.0% of pixels on Firefox 153 and 2.8% on ESR 140, with the
     # placements reading as default the whole time.
-    if _want(coverage, "extra-14-vertical-tabs"):
+    if _want(coverage, "extra-14-vertical-tabs", "extra-19-vertical-tabs-dark"):
         with session.capture_session() as vt:
             vt.setup_window()
             vt.m.script(ENABLE_VERTICAL_TABS)
@@ -3120,15 +3247,25 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
             if (state.get("orient") == "vertical"
                     and state.get("parent") == "vertical-tabs"
                     and state.get("width")):
-                _shot(vt.m, outdir, "extra-14-vertical-tabs", layout=True)
+                if _want(coverage, "extra-14-vertical-tabs"):
+                    _shot(vt.m, outdir, "extra-14-vertical-tabs", layout=True)
+                if _want(coverage, "extra-19-vertical-tabs-dark"):
+                    vt.set_dark(True)
+                    time.sleep(2.0)
+                    _shot(vt.m, outdir, "extra-19-vertical-tabs-dark", layout=True)
             else:
                 version = re.match(r"\d+", str(info.get("version", "")))
-                if version and int(version[0]) < 133:
-                    coverage["unsupported"]["extra-14-vertical-tabs"] = "Firefox before 133"
-                    print("  unsupported extra-14-vertical-tabs: Firefox before 133", flush=True)
-                else:
-                    print("  note: vertical tabs unavailable on this Firefox "
-                          "(needs 133+); skipping that view", flush=True)
+                noted = False
+                for vt_name in ("extra-14-vertical-tabs", "extra-19-vertical-tabs-dark"):
+                    if not _want(coverage, vt_name):
+                        continue
+                    if version and int(version[0]) < 133:
+                        coverage["unsupported"][vt_name] = "Firefox before 133"
+                        print(f"  unsupported {vt_name}: Firefox before 133", flush=True)
+                    elif not noted:
+                        print("  note: vertical tabs unavailable on this Firefox "
+                              "(needs 133+); skipping that view", flush=True)
+                        noted = True
 
     if _want(coverage, "extra-15-toolbar"):
         with session.capture_session() as tb:
@@ -3150,7 +3287,7 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
     surface_views = [f"{mode}-{key}" for mode in modes
                      for key in ("05-toolbar-hover", "06-search-engine", "07-search-menu",
                                  "08-app-menu", "09-extensions-panel", "10-account-panel",
-                                 "11-settings")]
+                                 "11-settings", "14-addons")]
     if _want(coverage, *surface_views):
         with session.capture_session() as sf:
             sf.setup_window()
@@ -3185,17 +3322,26 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
     selected_variants = [(slug, sheets) for slug, sheets in sorted((variants or {}).items())
                          if _want(coverage, "variant-" + slug)]
     if selected_variants:
+        active_sheets = {Path(p).resolve() for p in getattr(session, "theme_sheets", ())}
         with session.capture_session() as vr:
             vr.setup_window()
             for slug, sheets in selected_variants:
                 # A value may be one sheet or several: a combo loads them
                 # together, the way a user stacking install options would.
+                # Skip any sheet already enabled in the session via --with so
+                # it is not applied a second time at the end of the cascade.
+                loaded_any = False
                 for sheet in ([sheets] if isinstance(sheets, Path) else sheets):
-                    vr.m.script(LOAD_VARIANT_SHEET, [sheet.resolve().as_uri()])
-                time.sleep(1.5)
+                    resolved = sheet.resolve()
+                    if resolved not in active_sheets:
+                        vr.m.script(LOAD_VARIANT_SHEET, [resolved.as_uri()])
+                        loaded_any = True
+                if loaded_any:
+                    time.sleep(1.5)
                 _shot(vr.m, outdir, "variant-" + slug, layout=True)
-                vr.m.script(UNLOAD_VARIANT_SHEETS)
-                time.sleep(0.8)
+                if loaded_any:
+                    vr.m.script(UNLOAD_VARIANT_SHEETS)
+                    time.sleep(0.8)
 
     (outdir / "render-info.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     return info
@@ -3388,10 +3534,11 @@ def layer_stylesheets(user_chrome: Path, urls):
     """
     if not urls:
         return
-    base = user_chrome.with_name("fxcss-base-userChrome.css")
+    stem, suffix = user_chrome.stem, user_chrome.suffix or ".css"
+    base = user_chrome.with_name(f"fxcss-base-{stem}{suffix}")
     counter = 2
     while base.exists() or base.is_symlink():
-        base = user_chrome.with_name(f"fxcss-base-userChrome-{counter}.css")
+        base = user_chrome.with_name(f"fxcss-base-{stem}-{counter}{suffix}")
         counter += 1
     user_chrome.rename(base)
     lines = ["/* Base theme, then optional sheets layered on by fxcss. */",

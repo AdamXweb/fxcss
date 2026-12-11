@@ -920,19 +920,78 @@ def sheet_continuity(wanted, variants, options=None):
 
 
 def apply_variants(profile: Path, chosen):
-    """Layer optional stylesheets on top, by import rather than by copying.
+    """Apply optional stylesheets to a throwaway profile by import.
 
-    Themes disagree about where an optional sheet belongs -- some expect it
-    inside their own folder, some rely on their installer editing an import
-    list. An import-only wrapper loads the base before the optional sheets,
-    and relative url()s inside each sheet still resolve because the files stay
-    where they were unpacked.
+    Themes like WhiteSur already @import ``custom/<name>.css`` from both
+    ``userChrome.css`` (via ``theme.css``) and ``userContent.css`` so the
+    chosen sheet lands at the exact cascade position the theme expects --
+    before post-palette rules such as inactive-window or contrast overrides.
+    Honour reachable native import slots first by writing an import-only stub
+    at each matching slot path, so both chrome and content documents pick it up
+    in the same order as ``fxcss install`` while relative url()s inside the
+    sheet keep resolving from its original location.
+
+    Collision and overwrite checks match ``install._prepare_chrome`` so
+    previews never silently diverge from an install. Sheets with no reachable
+    chrome slot fall back to an import-only wrapper around ``userChrome.css``
+    (or ``userContent.css`` for content-only themes).
     """
-    user_chrome = profile / "chrome" / "userChrome.css"
-    if not user_chrome.exists() or not chosen:
+    chrome = Path(profile) / "chrome"
+    user_chrome = chrome / "userChrome.css"
+    user_content = chrome / "userContent.css"
+    if (not user_chrome.exists() and not user_content.exists()) or not chosen:
         return []
     from .core import layer_stylesheets
-    layer_stylesheets(user_chrome, [sheet.resolve().as_uri() for sheet in chosen])
+    from .install import _reachable_variant_slots
+
+    sheets = list(dict.fromkeys(Path(sheet) for sheet in chosen))
+    variant_slots = _reachable_variant_slots(chrome)
+
+    # Validate slot collisions and overwrites up front before modifying files.
+    claimed = {}
+    planned = []
+    for sheet in sheets:
+        slot_map = variant_slots.get(sheet.name.lower())
+        if slot_map:
+            for dest in slot_map:
+                if dest in claimed:
+                    raise RuntimeError(
+                        f"selected optional sheets share the native import slot "
+                        f"chrome/{dest.relative_to(chrome).as_posix()}; choose one"
+                    )
+                if dest.exists() and (not dest.is_file() or dest.read_bytes() != sheet.read_bytes()):
+                    raise RuntimeError(
+                        f"optional sheet {sheet.name} would overwrite a different file at "
+                        f"chrome/{dest.relative_to(chrome).as_posix()}"
+                    )
+                claimed[dest] = sheet
+        planned.append((sheet, slot_map))
+
+    extra_uris = []
+    for sheet, slot_map in planned:
+        uri = sheet.resolve().as_uri()
+        if slot_map:
+            for dest in slot_map:
+                if not dest.exists():
+                    try:
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                    except (FileExistsError, NotADirectoryError) as exc:
+                        raise RuntimeError(
+                            f"optional sheet {sheet.name} cannot be placed at "
+                            f"chrome/{dest.relative_to(chrome).as_posix()}: {exc}"
+                        ) from exc
+                    dest.write_text(
+                        f'/* Layered by fxcss */\n@import "{uri}";\n',
+                        encoding="utf-8",
+                    )
+            covered = set().union(*slot_map.values())
+            if user_chrome.exists() and "chrome" not in covered:
+                extra_uris.append(uri)
+        else:
+            extra_uris.append(uri)
+    if extra_uris:
+        target = user_chrome if user_chrome.exists() else user_content
+        layer_stylesheets(target, extra_uris)
     return chosen
 
 

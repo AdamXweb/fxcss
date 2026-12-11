@@ -656,10 +656,54 @@ def _copy_sheet_dependencies(sheet, dest, chrome, source_root, budget):
     return notes
 
 
+def _reachable_variant_slots(chrome_dir):
+    """Map lowercase stylesheet filename -> {dest_path: set_of_entry_scopes}.
+
+    Walks only stylesheets reachable from userChrome.css and userContent.css
+    via inventory.scan(), ignoring orphan files and unselected option sheets.
+    Records every in-tree destination so themes whose chrome and content entry
+    points import different relative slots for the same option have all of
+    them populated.
+    """
+    from . import inventory
+    chrome_dir = Path(chrome_dir)
+    root = chrome_dir.resolve()
+    found = inventory.scan(chrome_dir)
+    slots = {}
+    for rel, meta in found["sheets"].items():
+        css = inventory._locate(chrome_dir, rel)
+        try:
+            text = css.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        scopes = set(meta.get("scope") or ())
+        for kind, target in css_references(text):
+            target = _local_reference(target)
+            if kind != "import" or not target:
+                continue
+            name = target.rsplit("/", 1)[-1].lower()
+            try:
+                dest = (css.parent / target).resolve()
+                dest_rel = dest.relative_to(root)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            slot_path = chrome_dir / dest_rel
+            slots.setdefault(name, {}).setdefault(slot_path, set()).update(scopes)
+    return slots
+
+
 def _variant_destinations(chrome_dir):
     """Map lowercase stylesheet filename -> first in-tree @import destination."""
     chrome_dir = Path(chrome_dir)
     root = chrome_dir.resolve()
+    if (chrome_dir / "userChrome.css").is_file() or (chrome_dir / "userContent.css").is_file():
+        slots = _reachable_variant_slots(chrome_dir)
+        found = {}
+        for name, dests in slots.items():
+            # Prefer a chrome-reachable slot when more than one exists.
+            ordered = sorted(dests.items(), key=lambda item: ("chrome" not in item[1], str(item[0])))
+            found[name] = ordered[0][0]
+        return found
     found = {}
     for css in sorted(chrome_dir.rglob("*.css")):
         text = css.read_text(encoding="utf-8", errors="replace")
@@ -1025,6 +1069,7 @@ def _prepare_chrome(theme_root, chrome, sheets, notes=None, repo_root=None):
     resolved_repo = Path(repo_root).resolve() if repo_root is not None else None
     variant_slots = None
     destinations = []
+    claimed_slots = set()
     for sheet in sheets:
         resolved_sheet = sheet.resolve()
         source_root = _sheet_source_root(theme_root, sheet)
@@ -1033,32 +1078,50 @@ def _prepare_chrome(theme_root, chrome, sheets, notes=None, repo_root=None):
         if _inside(resolved_sheet, source_chrome):
             dest = chrome / resolved_sheet.relative_to(source_chrome)
             extra_imports.append(quote(dest.relative_to(chrome).as_posix()))
+            sheet_dests = [dest]
         else:
             if variant_slots is None:
-                variant_slots = _variant_destinations(chrome)
-            dest = variant_slots.get(sheet.name.lower())
-        if dest is None:
-            if len(sheets) > 1:
-                # Independent option trees retain ../ dependencies without
-                # borrowing a sibling option's asset with the same filename.
-                relative = resolved_sheet.relative_to(source_root)
-                key = hashlib.sha256(relative.as_posix().encode()).hexdigest()[:16]
-                dest = chrome / "fxcss-options" / key / relative
+                variant_slots = _reachable_variant_slots(chrome)
+            slot_map = variant_slots.get(sheet.name.lower())
+            if slot_map:
+                sheet_dests = list(slot_map.keys())
+                covered_scopes = set().union(*slot_map.values())
+                if "chrome" not in covered_scopes:
+                    extra_imports.append(quote(sheet_dests[0].relative_to(chrome).as_posix()))
             else:
-                dest = chrome / "custom" / sheet.name
-            extra_imports.append(quote(dest.relative_to(chrome).as_posix()))
-        if any(dest == previous for _, previous, _ in destinations):
-            raise RuntimeError(f"selected optional sheets share the native import slot "
-                               f"chrome/{dest.relative_to(chrome).as_posix()}; choose one")
-        destinations.append((sheet, dest, source_root))
+                if len(sheets) > 1:
+                    # Independent option trees retain ../ dependencies without
+                    # borrowing a sibling option's asset with the same filename.
+                    relative = resolved_sheet.relative_to(source_root)
+                    key = hashlib.sha256(relative.as_posix().encode()).hexdigest()[:16]
+                    dest = chrome / "fxcss-options" / key / relative
+                else:
+                    dest = chrome / "custom" / sheet.name
+                extra_imports.append(quote(dest.relative_to(chrome).as_posix()))
+                sheet_dests = [dest]
+        for dest in sheet_dests:
+            if dest in claimed_slots:
+                raise RuntimeError(f"selected optional sheets share the native import slot "
+                                   f"chrome/{dest.relative_to(chrome).as_posix()}; choose one")
+            claimed_slots.add(dest)
+            destinations.append((sheet, dest, source_root))
+    recorded_sheets = set()
     for sheet, dest, source_root in destinations:
         if dest.exists() and (not dest.is_file() or dest.read_bytes() != sheet.read_bytes()):
             raise RuntimeError(f"optional sheet {sheet.name} would overwrite a different file at "
                                f"chrome/{dest.relative_to(chrome).as_posix()}")
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+        except (FileExistsError, NotADirectoryError) as exc:
+            raise RuntimeError(
+                f"optional sheet {sheet.name} cannot be placed at "
+                f"chrome/{dest.relative_to(chrome).as_posix()}: {exc}"
+            ) from exc
         shutil.copy2(sheet, dest)
         budget["written"].add(dest)
-        installed_sheets.append(sheet.stem)
+        if sheet not in recorded_sheets:
+            installed_sheets.append(sheet.stem)
+            recorded_sheets.add(sheet)
         found = _copy_sheet_dependencies(
             sheet, dest, chrome, source_root, budget)
         if notes is not None:

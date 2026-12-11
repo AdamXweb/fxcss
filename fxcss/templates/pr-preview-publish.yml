@@ -28,6 +28,11 @@ permissions:
   contents: write
   pull-requests: write
 
+concurrency:
+  group: ci-previews
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   publish:
     name: Publish preview comment
@@ -326,30 +331,51 @@ jobs:
           fi
           git config user.name  'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git fetch origin ci-previews --depth=1 || true
-          if git rev-parse --verify origin/ci-previews >/dev/null 2>&1; then
-            git checkout -B ci-previews origin/ci-previews
-          else
-            git checkout --orphan ci-previews
-            git rm -rf --cached . >/dev/null 2>&1 || true
-            find . -maxdepth 1 -mindepth 1 \
-              ! -name .git ! -name staged ! -name artifacts -exec rm -rf {} +
-            printf '%s\n' \
-              '# CI preview images' '' \
-              'Screenshots posted by the PR preview workflow. Safe to delete;' \
-              'they are regenerated on the next run.' > README.md
-          fi
-          # Keep only the newest set per PR so this branch cannot grow forever.
-          rm -rf "pr-${PR}"
-          mkdir -p "pr-${PR}/${SHA}"
-          cp -R staged/. "pr-${PR}/${SHA}/"
-          git add -A "pr-${PR}" README.md 2>/dev/null || git add -A "pr-${PR}"
-          if git diff --cached --quiet; then
-            echo "nothing to commit"
-          else
-            git commit -m "preview: PR #${PR} @ ${SHA}"
-            git push origin ci-previews
-          fi
+          for attempt in 1 2 3 4; do
+            rc=0
+            git ls-remote --exit-code --heads origin ci-previews >/dev/null 2>&1 || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              git fetch origin ci-previews --depth=1
+              git checkout -B ci-previews origin/ci-previews
+            elif [ "$rc" -eq 2 ]; then
+              if git show-ref --verify --quiet refs/heads/ci-previews; then
+                git checkout ci-previews
+              else
+                git checkout --orphan ci-previews
+                git rm -rf --cached . >/dev/null 2>&1 || true
+                find . -maxdepth 1 -mindepth 1 \
+                  ! -name .git ! -name staged ! -name artifacts -exec rm -rf {} +
+                printf '%s\n' \
+                  '# CI preview images' '' \
+                  'Screenshots posted by the PR preview workflow. Safe to delete;' \
+                  'they are regenerated on the next run.' > README.md
+              fi
+            else
+              echo "failed to query origin/ci-previews (exit $rc)" >&2
+              exit "$rc"
+            fi
+            # Keep only the newest set per PR so this branch cannot grow forever.
+            rm -rf "pr-${PR}"
+            mkdir -p "pr-${PR}/${SHA}"
+            cp -R staged/. "pr-${PR}/${SHA}/"
+            git add -A "pr-${PR}" README.md 2>/dev/null || git add -A "pr-${PR}"
+            if git diff --cached --quiet; then
+              if [ "$rc" -eq 0 ]; then
+                echo "nothing to commit"
+                exit 0
+              fi
+            else
+              git commit -m "preview: PR #${PR} @ ${SHA}"
+            fi
+            if git push origin ci-previews; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 4 ]; then
+              echo "failed to push ci-previews after 4 attempts" >&2
+              exit 1
+            fi
+            sleep $((attempt * 2))
+          done
 
       - name: Upsert pull request comment
         if: steps.check.outputs.skip == 'false'

@@ -356,7 +356,7 @@ class ProjectCheckTests(unittest.TestCase):
         self.assertIn("Selector audit: **passed**", report)
         self.assertIn("Screenshot capture: **complete**", report)
         self.assertIn("audit.txt", report)
-        self.assertIn("Captured views (38)", report)
+        self.assertIn(f"Captured views ({len(capture.expected_views())})", report)
         self.assertIn("[Browser window (light) (`light-01-window`)](stable/shots/light-01-window.png)", report)
         self.assertTrue(self.audit_args[0].strict)
 
@@ -532,8 +532,8 @@ class ProjectCheckTests(unittest.TestCase):
         self.assertEqual([r["firefox"] for r in summary["browsers"]], ["stable"])
         report = path.with_name("report.md").read_text()
         self.assertIn("Result: **interrupted**", report)
-        self.assertIn("partial (1 captured, 37 unfinished)", report)
-        self.assertIn("37 views did not finish", report)
+        self.assertIn(f"partial (1 captured, {len(capture.expected_views()) - 1} unfinished)", report)
+        self.assertIn(f"{len(capture.expected_views()) - 1} views did not finish", report)
         self.assertNotIn("Failed view", report)
         self.assertIn("(stable/shots/light-01-window.png)", report)
         self.assertIn("Run `fxcss check` again", report)
@@ -559,8 +559,9 @@ class ProjectCheckTests(unittest.TestCase):
             with contextlib.redirect_stdout(output):
                 self.assertEqual(cli.main(["check", "--theme", str(self.theme)]), 0)
         self.assertIn("selector audit: running", output.getvalue())
-        self.assertIn("view 1/38: light-01-window captured", output.getvalue())
-        self.assertIn("38/38 views accounted for; 38 captured", output.getvalue())
+        total = len(capture.expected_views())
+        self.assertIn(f"view 1/{total}: light-01-window captured", output.getvalue())
+        self.assertIn(f"{total}/{total} views accounted for; {total} captured", output.getvalue())
         path, = self.summaries()
         self.assertIn("captured light-01-window", (path.parent / "stable/capture.txt").read_text())
 
@@ -581,8 +582,9 @@ class ProjectCheckTests(unittest.TestCase):
         with patch.object(cli, "cmd_shot", side_effect=capture_with_unsupported):
             with contextlib.redirect_stdout(output):
                 self.assertEqual(cli.main(["check", "--theme", str(self.theme)]), 0)
-        self.assertIn("view 2/38: light-04-dialog unsupported", output.getvalue())
-        self.assertIn("38/38 views accounted for; 36 captured, 2 unsupported", output.getvalue())
+        total = len(capture.expected_views())
+        self.assertIn(f"view 2/{total}: light-04-dialog unsupported", output.getvalue())
+        self.assertIn(f"{total}/{total} views accounted for; {total - 2} captured, 2 unsupported", output.getvalue())
 
     def test_invalid_config_fails_before_launching(self):
         cases = [dict(unknown=True), dict(firefox=[]), dict(firefox=["stable", "release"]),
