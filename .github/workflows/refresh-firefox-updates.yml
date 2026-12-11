@@ -1,0 +1,153 @@
+# Refreshes content/firefox-updates.json and public/firefox-updates/data-*.json
+# from official Mozilla Firefox release archives (current ESR through Stable,
+# plus upcoming Beta) and pushes changes to `website` so Workers Builds deploys.
+#
+# GitHub only runs `schedule:` triggers from the default branch (`main`).
+# Pair this workflow with a small cron dispatcher on `main` (same pattern as
+# `website-docs.yml` dispatching `refresh-docs.yml`):
+#   gh workflow run refresh-firefox-updates.yml --ref website
+#
+# Security & reliability:
+# - Generation, dependency installation, and Playwright tests run in a
+#   read-only job (`contents: read`) with no write credential exposed.
+# - Only when the verified dataset actually changes does the narrow `publish`
+#   job check out `website`, apply the verified JSON artefact, and push.
+
+name: Refresh Firefox CSS updates
+
+on:
+  workflow_dispatch:
+  # Self-registers the workflow on `website` so main's dispatcher can call it.
+  push:
+    branches: [website]
+    paths:
+      - '.github/workflows/refresh-firefox-updates.yml'
+      - 'scripts/build-firefox-updates.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-publish
+  cancel-in-progress: false
+
+jobs:
+  build-and-verify:
+    if: github.repository == 'AdamXweb/fxcss' && github.ref == 'refs/heads/website'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.updates.outputs.publish }}
+      message: ${{ steps.updates.outputs.message }}
+      expected_head: ${{ steps.updates.outputs.expected_head }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Restore cached Firefox omni.ja indexes
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/fxcss/website-firefox-index
+          key: firefox-omni-index-${{ hashFiles('scripts/build-firefox-updates.py') }}-${{ github.run_attempt }}
+          restore-keys: |
+            firefox-omni-index-${{ hashFiles('scripts/build-firefox-updates.py') }}-
+
+      - name: Build Firefox CSS updates dataset
+        id: updates
+        run: |
+          set -euo pipefail
+          echo "expected_head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          python3 scripts/build-firefox-updates.py
+          if git diff --quiet -- content/firefox-updates.json public/firefox-updates && \
+             [ -z "$(git ls-files --others --exclude-standard -- public/firefox-updates)" ]; then
+            echo "::notice title=Firefox CSS updates already current::No new Firefox release or Beta selector changes found."
+            echo "publish=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          stable=$(python3 -c 'import json; d = json.load(open("content/firefox-updates.json")); print(d["latestStable"])')
+          beta=$(python3 -c 'import json; d = json.load(open("content/firefox-updates.json")); print(d.get("beta") or "")')
+          if [ -n "$beta" ]; then
+            echo "message=Update Firefox CSS changes through $stable and $beta" >> "$GITHUB_OUTPUT"
+          else
+            echo "message=Update Firefox CSS changes through $stable" >> "$GITHUB_OUTPUT"
+          fi
+          echo "publish=yes" >> "$GITHUB_OUTPUT"
+
+      - if: steps.updates.outputs.publish == 'yes'
+        run: npm ci
+      - if: steps.updates.outputs.publish == 'yes'
+        run: npm run typecheck
+      - if: steps.updates.outputs.publish == 'yes'
+        run: npm test
+      - if: steps.updates.outputs.publish == 'yes'
+        run: npm run build
+      - name: Verify the production server
+        if: steps.updates.outputs.publish == 'yes'
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: scripts/check-built-site.sh
+      - name: Install the browser test runtime
+        if: steps.updates.outputs.publish == 'yes'
+        run: npx playwright install --with-deps chromium firefox
+      - name: Check browser interactions
+        if: steps.updates.outputs.publish == 'yes'
+        run: npm run test:browser
+
+      - name: Upload verified Firefox CSS updates dataset
+        if: steps.updates.outputs.publish == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: firefox-updates-dataset
+          path: |
+            content/firefox-updates.json
+            public/firefox-updates/data-*.json
+          retention-days: 1
+
+  publish:
+    needs: build-and-verify
+    if: needs.build-and-verify.outputs.publish == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: website
+      - name: Verify branch head matches verified build
+        env:
+          EXPECTED_HEAD: ${{ needs.build-and-verify.outputs.expected_head }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          if [ "$actual" != "$EXPECTED_HEAD" ]; then
+            echo "::error::website moved from $EXPECTED_HEAD to $actual during verification; rerun the workflow."
+            exit 1
+          fi
+      - name: Replace generated Firefox CSS update files
+        run: rm -rf public/firefox-updates
+      - uses: actions/download-artifact@v4
+        with:
+          name: firefox-updates-dataset
+          path: .
+      - name: Commit and push to website
+        env:
+          MESSAGE: ${{ needs.build-and-verify.outputs.message }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A -- content/firefox-updates.json public/firefox-updates
+          git commit -q -m "$MESSAGE" -m "Generated by the Refresh Firefox CSS updates workflow from archive.mozilla.org."
+          git push origin HEAD:website
+          echo "::notice title=Firefox CSS updates published::$MESSAGE ($(git rev-parse --short HEAD))."

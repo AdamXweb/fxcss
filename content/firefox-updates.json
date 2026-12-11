@@ -1,0 +1,5683 @@
+{
+  "schemaVersion": 2,
+  "dataUrl": "/firefox-updates/data-50f4a662e9675279.json",
+  "source": {
+    "platform": "linux-x86_64",
+    "archive": "archive.mozilla.org",
+    "productDetails": "product-details.mozilla.org"
+  },
+  "baseline": {
+    "version": "153.0",
+    "major": 153,
+    "esr": "153.9.0esr",
+    "releaseDate": "2026-07-21"
+  },
+  "latestStable": "162.0",
+  "beta": "163.0b2",
+  "releases": [
+    {
+      "id": "v163-beta",
+      "version": "163.0b2",
+      "major": 163,
+      "fromVersion": "162.0",
+      "fromMajor": 162,
+      "channel": "beta",
+      "releaseDate": "2027-01-08",
+      "scopes": {
+        "chrome": {
+          "counts": {
+            "renames": 2,
+            "removed": 59,
+            "added": 188,
+            "byKind": {
+              "class": {
+                "renames": 1,
+                "removed": 36,
+                "added": 56
+              },
+              "id": {
+                "renames": 0,
+                "removed": 13,
+                "added": 72
+              },
+              "property": {
+                "renames": 1,
+                "removed": 10,
+                "added": 60
+              }
+            }
+          },
+          "renames": [
+            {
+              "fromKind": "class",
+              "toKind": "class",
+              "from": "action-confirmation-tabs",
+              "to": "action-confirmation-items",
+              "confidence": "likely",
+              "area": "Sidebar & AI",
+              "file": "ai-action-confirmation.css"
+            },
+            {
+              "fromKind": "property",
+              "toKind": "property",
+              "from": "--panel-animation-offset",
+              "to": "--panel-animation-offset-x",
+              "confidence": "likely",
+              "area": "Tabs",
+              "file": "tab-hover-preview.css"
+            }
+          ],
+          "removed": [
+            {
+              "kind": "class",
+              "name": "action-confirmation-tab",
+              "area": "Sidebar & AI",
+              "file": "ai-action-confirmation.css"
+            },
+            {
+              "kind": "class",
+              "name": "action-confirmation-tab-icon",
+              "area": "Sidebar & AI",
+              "file": "ai-action-confirmation.css"
+            },
+            {
+              "kind": "class",
+              "name": "action-confirmation-tab-label",
+              "area": "Sidebar & AI",
+              "file": "ai-action-confirmation.css"
+            },
+            {
+              "kind": "class",
+              "name": "alltabs-icon",
+              "area": "Browser chrome",
+              "file": "extension-controlled.css"
+            },
+            {
+              "kind": "class",
+              "name": "avatar-container",
+              "area": "Panels & menus",
+              "file": "panelUI-shared.css"
+            },
+            {
+              "kind": "class",
+              "name": "bottom-padding",
+              "area": "Sidebar & AI",
+              "file": "sidebar-bookmark-list.css",
+              "stillIn": [
+                "in-content"
+              ]
+            },
+            {
+              "kind": "class",
+              "name": "catastrophic-error",
+              "area": "Panels & menus",
+              "file": "ipprotection-status-box.css"
+            },
+            {
+              "kind": "class",
+              "name": "downloadsPanel-blockedSubview-image",
+              "area": "Downloads",
+              "file": "download-blockedStates.css"
+            },
+            {
+              "kind": "class",
+              "name": "excluded",
+              "area": "Panels & menus",
+              "file": "ipprotection-status-box.css"
+            },
+            {
+              "kind": "class",
+              "name": "favicon-fallback",
+              "area": "Browser chrome",
+              "file": "agent-monitor-item.css"
+            },
+            {
+              "kind": "class",
+              "name": "favicon-sq",
+              "area": "Browser chrome",
+              "file": "agent-monitor-item.css"
+            },
+            {
+              "kind": "class",
+              "name": "medium-top-margin",
+              "area": "Sidebar & AI",
+              "file": "sidebar-customize.css"
+            },
+            {
+              "kind": "class",
+              "name": "monitor-footer-chevron",
+              "area": "Panels & menus",
+              "file": "agent-monitor-panel.css"
+            },
+            {
+              "kind": "class",
+              "name": "monitor-footer-count",
+              "area": "Panels & menus",
+              "file": "agent-monitor-panel.css"
+            },
+            {
+              "kind": "class",
+              "name": "monitor-footer-icon",
+              "area": "Panels & menus",
+              "file": "agent-monitor-panel.css"
+            },
+            {
+              "kind": "class",
+              "name": "profiles-subview-item",
+              "area": "Browser chrome",
+              "file": "browser-profiles.js"
+            },
+            {
+              "kind": "class",
+              "name": "promo-card",
+              "area": "Sidebar & AI",
+              "file": "sidebar-pins-promo.css"
+            },
+            {
+              "kind": "class",
+              "name": "promo-text",
+              "area": "Sidebar & AI",
+              "file": "sidebar-pins-promo.css"
+            },
+            {
+              "kind": "class",
+              "name": "skeleton-image",
+              "area": "Panels & menus",
+              "file": "ipprotection-content.css"
+            },
+            {
+              "kind": "class",
+              "name": "top-padding",
+              "area": "Sidebar & AI",
+              "file": "sidebar-bookmark-list.css",
+              "stillIn": [
+                "in-content"
+              ]
+            },
+            {
+              "kind": "class",
+              "name": "translations-panel-settings-gear-icon",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-dynamic-weather-bottom",
+              "area": "Address bar",
+              "file": "dynamic-results.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-dynamic-weather-currentConditions",
+              "area": "Address bar",
+              "file": "dynamic-results.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-dynamic-weather-currentTemperature",
+              "area": "Address bar",
+              "file": "view-nova.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-dynamic-weather-currently",
+              "area": "Address bar",
+              "file": "dynamic-results.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-dynamic-weather-highLow",
+              "area": "Address bar",
+              "file": "dynamic-results.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-dynamic-weather-highLowWrap",
+              "area": "Address bar",
+              "file": "dynamic-results.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-dynamic-weather-middle",
+              "area": "Address bar",
+              "file": "dynamic-results.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-dynamic-weather-middleNoWrap",
+              "area": "Address bar",
+              "file": "dynamic-results.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-dynamic-weather-summary",
+              "area": "Address bar",
+              "file": "dynamic-results.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-dynamic-weather-summaryTextSeparator",
+              "area": "Address bar",
+              "file": "dynamic-results.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-dynamic-weather-temperature",
+              "area": "Address bar",
+              "file": "dynamic-results.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-dynamic-weather-titleSeparator",
+              "area": "Address bar",
+              "file": "dynamic-results.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-dynamic-weather-top",
+              "area": "Address bar",
+              "file": "dynamic-results.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-dynamic-weather-topNoWrap",
+              "area": "Address bar",
+              "file": "dynamic-results.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-dynamic-weather-weatherIcon",
+              "area": "Address bar",
+              "file": "dynamic-results.css"
+            },
+            {
+              "kind": "id",
+              "name": "PanelUI-fxa-menu-all-profiles-button",
+              "area": "Browser chrome",
+              "file": "browser-profiles.js"
+            },
+            {
+              "kind": "id",
+              "name": "enrolling-header",
+              "area": "Panels & menus",
+              "file": "ipprotection-content.css"
+            },
+            {
+              "kind": "id",
+              "name": "footer-separator",
+              "area": "Browser chrome",
+              "file": "browser-profiles.js"
+            },
+            {
+              "kind": "id",
+              "name": "fxa-avatar-image",
+              "area": "Panels & menus",
+              "file": "panelUI-shared.css"
+            },
+            {
+              "kind": "id",
+              "name": "ipprotection-excluded",
+              "area": "Panels & menus",
+              "file": "ipprotection-content.css"
+            },
+            {
+              "kind": "id",
+              "name": "ipprotection-on",
+              "area": "Panels & menus",
+              "file": "ipprotection-content.css"
+            },
+            {
+              "kind": "id",
+              "name": "profiles-copy-profile-button",
+              "area": "Browser chrome",
+              "file": "browser-profiles.js"
+            },
+            {
+              "kind": "id",
+              "name": "profiles-create-profile-button",
+              "area": "Browser chrome",
+              "file": "browser-profiles.js"
+            },
+            {
+              "kind": "id",
+              "name": "profiles-edit-this-profile-button",
+              "area": "Browser chrome",
+              "file": "browser-profiles.js"
+            },
+            {
+              "kind": "id",
+              "name": "profiles-manage-profiles-button",
+              "area": "Browser chrome",
+              "file": "browser-profiles.js"
+            },
+            {
+              "kind": "id",
+              "name": "profiles-subview-list-header",
+              "area": "Browser chrome",
+              "file": "browser-profiles.js"
+            },
+            {
+              "kind": "id",
+              "name": "profiles-subview-list-start-separator",
+              "area": "Browser chrome",
+              "file": "browser-profiles.js"
+            },
+            {
+              "kind": "id",
+              "name": "sign-in-button",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "property",
+              "name": "--multiline-editor-placeholder-animation-duration",
+              "area": "Browser chrome",
+              "file": "multiline-editor.css"
+            },
+            {
+              "kind": "property",
+              "name": "--multiline-editor-placeholder-count",
+              "area": "Browser chrome",
+              "file": "multiline-editor.css"
+            },
+            {
+              "kind": "property",
+              "name": "--multiline-editor-placeholder-index",
+              "area": "Browser chrome",
+              "file": "multiline-editor.css"
+            },
+            {
+              "kind": "property",
+              "name": "--promo-dark-background",
+              "area": "Sidebar & AI",
+              "file": "sidebar-pins-promo.css"
+            },
+            {
+              "kind": "property",
+              "name": "--promo-dark-icon-border",
+              "area": "Sidebar & AI",
+              "file": "sidebar-pins-promo.css"
+            },
+            {
+              "kind": "property",
+              "name": "--promo-dark-text",
+              "area": "Sidebar & AI",
+              "file": "sidebar-pins-promo.css"
+            },
+            {
+              "kind": "property",
+              "name": "--promo-light-background",
+              "area": "Sidebar & AI",
+              "file": "sidebar-pins-promo.css"
+            },
+            {
+              "kind": "property",
+              "name": "--promo-light-icon-border",
+              "area": "Sidebar & AI",
+              "file": "sidebar-pins-promo.css"
+            },
+            {
+              "kind": "property",
+              "name": "--promo-light-text",
+              "area": "Sidebar & AI",
+              "file": "sidebar-pins-promo.css"
+            },
+            {
+              "kind": "property",
+              "name": "--vpn-enrollment-background-color",
+              "area": "Panels & menus",
+              "file": "ipprotection-content.css"
+            }
+          ],
+          "added": [
+            {
+              "kind": "class",
+              "name": "add-to-homepage-button",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio-page.css"
+            },
+            {
+              "kind": "class",
+              "name": "aitab-highlight-text-group",
+              "area": "Sidebar & AI",
+              "file": "aitab-highlights.css"
+            },
+            {
+              "kind": "class",
+              "name": "aitab-table-header-group",
+              "area": "Sidebar & AI",
+              "file": "aitab-table.css"
+            },
+            {
+              "kind": "class",
+              "name": "aitab-text-block-illustrated",
+              "area": "Sidebar & AI",
+              "file": "aitab-text-block.css"
+            },
+            {
+              "kind": "class",
+              "name": "aitab-text-block-image",
+              "area": "Sidebar & AI",
+              "file": "aitab-text-block.css"
+            },
+            {
+              "kind": "class",
+              "name": "aitab-text-block-text",
+              "area": "Sidebar & AI",
+              "file": "aitab-text-block.css"
+            },
+            {
+              "kind": "class",
+              "name": "aitab-timeline-illustrated",
+              "area": "Sidebar & AI",
+              "file": "aitab-timeline.css"
+            },
+            {
+              "kind": "class",
+              "name": "aitab-timeline-item-text",
+              "area": "Sidebar & AI",
+              "file": "aitab-timeline.css"
+            },
+            {
+              "kind": "class",
+              "name": "card-actions",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "class",
+              "name": "card-name",
+              "area": "Panels & menus",
+              "file": "formautofill-notification.css"
+            },
+            {
+              "kind": "class",
+              "name": "chips",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-digest-form.css"
+            },
+            {
+              "kind": "class",
+              "name": "clipboard-read-icon",
+              "area": "Panels & menus",
+              "file": "notification-icons.css"
+            },
+            {
+              "kind": "class",
+              "name": "description-input",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-digest-form.css"
+            },
+            {
+              "kind": "class",
+              "name": "edit-widget-button",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio-page.css"
+            },
+            {
+              "kind": "class",
+              "name": "error-heading",
+              "area": "Browser chrome",
+              "file": "widget-placeholder.css"
+            },
+            {
+              "kind": "class",
+              "name": "example",
+              "area": "Browser chrome",
+              "file": "widget-composer.css"
+            },
+            {
+              "kind": "class",
+              "name": "examples",
+              "area": "Browser chrome",
+              "file": "widget-composer.css"
+            },
+            {
+              "kind": "class",
+              "name": "examples-intro",
+              "area": "Browser chrome",
+              "file": "widget-composer.css"
+            },
+            {
+              "kind": "class",
+              "name": "examples-list",
+              "area": "Browser chrome",
+              "file": "widget-composer.css"
+            },
+            {
+              "kind": "class",
+              "name": "external-link-button",
+              "area": "Panels & menus",
+              "file": "panelUI-shared.css"
+            },
+            {
+              "kind": "class",
+              "name": "field-input",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-digest-form.css"
+            },
+            {
+              "kind": "class",
+              "name": "field-readonly",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-digest-form.css"
+            },
+            {
+              "kind": "class",
+              "name": "field-row",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-digest-form.css"
+            },
+            {
+              "kind": "class",
+              "name": "field-sources",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-digest-form.css"
+            },
+            {
+              "kind": "class",
+              "name": "field-topic",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-digest-form.css"
+            },
+            {
+              "kind": "class",
+              "name": "generic-error",
+              "area": "Panels & menus",
+              "file": "ipprotection-status-box.css"
+            },
+            {
+              "kind": "class",
+              "name": "has-site-rule",
+              "area": "Panels & menus",
+              "file": "ipprotection-status-box.css"
+            },
+            {
+              "kind": "class",
+              "name": "identity-popup-description-insecure",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "class",
+              "name": "key-description",
+              "area": "Browser chrome",
+              "file": "customkeys.js"
+            },
+            {
+              "kind": "class",
+              "name": "memory-tooltip",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-digest-form.css"
+            },
+            {
+              "kind": "class",
+              "name": "memory-tooltip-trigger",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-digest-form.css"
+            },
+            {
+              "kind": "class",
+              "name": "monitor-empty-watch",
+              "area": "Panels & menus",
+              "file": "agent-monitor-panel.css"
+            },
+            {
+              "kind": "class",
+              "name": "no-top-margin",
+              "area": "Sidebar & AI",
+              "file": "sidebar-customize.css"
+            },
+            {
+              "kind": "class",
+              "name": "payments-doorhanger-options-button",
+              "area": "Panels & menus",
+              "file": "formautofill-notification.css"
+            },
+            {
+              "kind": "class",
+              "name": "previous",
+              "area": "Browser chrome",
+              "file": "multiline-editor.css"
+            },
+            {
+              "kind": "class",
+              "name": "prompt",
+              "area": "Browser chrome",
+              "file": "widget-placeholder.css"
+            },
+            {
+              "kind": "class",
+              "name": "sparkles",
+              "area": "Browser chrome",
+              "file": "widget-placeholder.css"
+            },
+            {
+              "kind": "class",
+              "name": "sw-digest-highlighted",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-digest-prompt.css"
+            },
+            {
+              "kind": "class",
+              "name": "tab-row",
+              "area": "Sidebar & AI",
+              "file": "ai-action-confirmation-tab-row.css"
+            },
+            {
+              "kind": "class",
+              "name": "tab-row-icon",
+              "area": "Sidebar & AI",
+              "file": "ai-action-confirmation-tab-row.css"
+            },
+            {
+              "kind": "class",
+              "name": "tab-row-label",
+              "area": "Sidebar & AI",
+              "file": "ai-action-confirmation-tab-row.css"
+            },
+            {
+              "kind": "class",
+              "name": "tip",
+              "area": "Browser chrome",
+              "file": "widget-composer.css"
+            },
+            {
+              "kind": "class",
+              "name": "tip-body",
+              "area": "Browser chrome",
+              "file": "widget-composer.css"
+            },
+            {
+              "kind": "class",
+              "name": "toolbarbutton-icon-image",
+              "area": "Panels & menus",
+              "file": "panelUI-shared.css"
+            },
+            {
+              "kind": "class",
+              "name": "translations-panel-footer-row",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "class",
+              "name": "translations-panel-settings-button",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "trustpanel-connection-learn-more",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "class",
+              "name": "trustpanel-redesign",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "trustpanel-report-broken-site-description",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "class",
+              "name": "trustpanel-site-issue-icon",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-title-l10n",
+              "area": "Address bar",
+              "file": "UrlbarView.mjs"
+            },
+            {
+              "kind": "class",
+              "name": "widgets",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "class",
+              "name": "window-lock-button",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "window-lock-error",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "window-lock-icon",
+              "area": "Browser chrome",
+              "file": "windowLock.css"
+            },
+            {
+              "kind": "class",
+              "name": "window-lock-titlebar",
+              "area": "Browser chrome",
+              "file": "windowLock.css"
+            },
+            {
+              "kind": "id",
+              "name": "actions",
+              "area": "Browser chrome",
+              "file": "qrcode-dialog.css"
+            },
+            {
+              "kind": "id",
+              "name": "appMenu-report-broken-site-button",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "context-openlinkminiwindow",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "context-sep-search",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "context-sep-splitview",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "continue-without-vpn-button",
+              "area": "Panels & menus",
+              "file": "ipprotection-content.css"
+            },
+            {
+              "kind": "id",
+              "name": "deleteWidgetDialog",
+              "area": "Browser chrome",
+              "file": "delete-widget-dialog.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "deleteWidgetDialogWindow",
+              "area": "Browser chrome",
+              "file": "delete-widget-dialog.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dialog-title",
+              "area": "Browser chrome",
+              "file": "qrcode-dialog.html"
+            },
+            {
+              "kind": "id",
+              "name": "full-page-translations-panel-companion-button",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "key_closeTabsSplitView",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "key_reverseTabsSplitView",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "sign-in-actions",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "id",
+              "name": "sign-in-calendar",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "id",
+              "name": "sign-in-calendar-days",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "id",
+              "name": "sign-in-calendar-weekdays",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "id",
+              "name": "sign-in-example-heading",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "id",
+              "name": "sign-in-example-prompt",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "id",
+              "name": "sign-in-frame",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "id",
+              "name": "sign-in-kit",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "id",
+              "name": "star-button-animatable-box",
+              "area": "Browser chrome",
+              "file": "star-button.css"
+            },
+            {
+              "kind": "id",
+              "name": "star-button-sweep",
+              "area": "Browser chrome",
+              "file": "star-button.css"
+            },
+            {
+              "kind": "id",
+              "name": "status-content",
+              "area": "Panels & menus",
+              "file": "ipprotection-status-box.css"
+            },
+            {
+              "kind": "id",
+              "name": "trust-icon-tooltip",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trust-icon-tooltip-label",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-blocker-button-group-redesign",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-blocker-description-text-redesign",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-blocker-section-header-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-blocker-section-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-blocker-see-trackers-button",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-breach-alert-section-redesign",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-clear-cookie-cancel-redesign",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-clear-cookie-clear-redesign",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-clear-cookies-footer-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-clearcookiesView-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-connection-icon-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-connection-label-redesign",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-delete-site-data-button",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-etp-indicator-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-etp-label-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-etp-label-wrapper-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-etp-off-description-text-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-fix-site-issue-button",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-graphic-image-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-graphic-section-inner-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-graphic-section-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-graphic-section-text-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-header-row-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-header-section-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-insecure-section-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-manage-settings-button",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-no-trackers-description-text-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-no-trackers-header-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-popup-connection-redesign",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-popup-host-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-popup-host-wrapper-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-popup-icon-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-popup-mainView-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-report-broken-site-button",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-site-issue-learn-more",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-site-issue-step-vpn",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-site-issue-steps",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-site-issue-steps-list",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-siteIssueView",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-toggle-checkbox-container-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trustpanel-toggle-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "widget-studio-menu",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.mjs"
+            },
+            {
+              "kind": "id",
+              "name": "window-lock-description",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "window-lock-dialog",
+              "area": "Browser chrome",
+              "file": "windowLock.css"
+            },
+            {
+              "kind": "id",
+              "name": "window-lock-dialog-template",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "window-lock-title",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "window-title",
+              "area": "Browser chrome",
+              "file": "qrcode-dialog.html"
+            },
+            {
+              "kind": "property",
+              "name": "--ai-action-confirmation-icon-image",
+              "area": "Sidebar & AI",
+              "file": "ai-action-confirmation.css"
+            },
+            {
+              "kind": "property",
+              "name": "--aitab-highlights-text-item-gap",
+              "area": "Sidebar & AI",
+              "file": "aitab-highlights.css"
+            },
+            {
+              "kind": "property",
+              "name": "--aitab-table-image-max-width",
+              "area": "Sidebar & AI",
+              "file": "aitab-table.css"
+            },
+            {
+              "kind": "property",
+              "name": "--aitab-timeline-image-gap",
+              "area": "Sidebar & AI",
+              "file": "aitab-timeline.css"
+            },
+            {
+              "kind": "property",
+              "name": "--bookmark-star-bloom-duration",
+              "area": "Browser chrome",
+              "file": "star-button.css"
+            },
+            {
+              "kind": "property",
+              "name": "--bookmark-star-bloom-easing",
+              "area": "Browser chrome",
+              "file": "star-button.css"
+            },
+            {
+              "kind": "property",
+              "name": "--bookmark-star-sweep-duration",
+              "area": "Browser chrome",
+              "file": "star-button.css"
+            },
+            {
+              "kind": "property",
+              "name": "--bookmark-star-sweep-easing",
+              "area": "Browser chrome",
+              "file": "star-button.css"
+            },
+            {
+              "kind": "property",
+              "name": "--calendar-done-background-color",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "property",
+              "name": "--calendar-done-text-color",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "property",
+              "name": "--calendar-frame-color",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "property",
+              "name": "--confirmation-card-spacing",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-confirmation-card.css"
+            },
+            {
+              "kind": "property",
+              "name": "--confirmation-hint-motion-checkmark-draw-duration",
+              "area": "Toolbars & window",
+              "file": "confirmation-hint.tokens.css"
+            },
+            {
+              "kind": "property",
+              "name": "--confirmation-hint-motion-delay",
+              "area": "Toolbars & window",
+              "file": "confirmation-hint.tokens.css"
+            },
+            {
+              "kind": "property",
+              "name": "--confirmation-hint-motion-duration-enter",
+              "area": "Toolbars & window",
+              "file": "confirmation-hint.tokens.css"
+            },
+            {
+              "kind": "property",
+              "name": "--confirmation-hint-motion-duration-visible",
+              "area": "Toolbars & window",
+              "file": "confirmation-hint.tokens.css"
+            },
+            {
+              "kind": "property",
+              "name": "--confirmation-hint-motion-easing",
+              "area": "Toolbars & window",
+              "file": "confirmation-hint.tokens.css"
+            },
+            {
+              "kind": "property",
+              "name": "--digest-toast-offset",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-digest-toast.css"
+            },
+            {
+              "kind": "property",
+              "name": "--memory-tooltip",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-digest-form.css"
+            },
+            {
+              "kind": "property",
+              "name": "--memory-tooltip-trigger-background",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-digest-form.css"
+            },
+            {
+              "kind": "property",
+              "name": "--monitor-status-chip-background-color",
+              "area": "Browser chrome",
+              "file": "monitors-display.css"
+            },
+            {
+              "kind": "property",
+              "name": "--monitor-status-chip-text-color",
+              "area": "Browser chrome",
+              "file": "monitors-display.css"
+            },
+            {
+              "kind": "property",
+              "name": "--multiline-editor-placeholder-transition-duration",
+              "area": "Browser chrome",
+              "file": "multiline-editor.css"
+            },
+            {
+              "kind": "property",
+              "name": "--panel-animation-offset-y",
+              "area": "Panels & menus",
+              "file": "popup.css"
+            },
+            {
+              "kind": "property",
+              "name": "--panel-subview-drill-parent-exit-translate-x",
+              "area": "Panels & menus",
+              "file": "panelUI-shared.css"
+            },
+            {
+              "kind": "property",
+              "name": "--panel-subview-drill-parent-translate-x",
+              "area": "Panels & menus",
+              "file": "panelUI-shared.css"
+            },
+            {
+              "kind": "property",
+              "name": "--panel-subview-drill-translate-x",
+              "area": "Panels & menus",
+              "file": "panelUI-shared.css"
+            },
+            {
+              "kind": "property",
+              "name": "--panel-subview-motion-duration-enter",
+              "area": "Panels & menus",
+              "file": "panelUI-shared.css"
+            },
+            {
+              "kind": "property",
+              "name": "--panel-subview-motion-duration-exit",
+              "area": "Panels & menus",
+              "file": "panelUI-shared.css"
+            },
+            {
+              "kind": "property",
+              "name": "--panel-subview-motion-duration-fade-reduced",
+              "area": "Panels & menus",
+              "file": "panelUI-shared.css"
+            },
+            {
+              "kind": "property",
+              "name": "--panel-subview-motion-duration-parent-exit",
+              "area": "Panels & menus",
+              "file": "panelUI-shared.css"
+            },
+            {
+              "kind": "property",
+              "name": "--panel-subview-motion-easing",
+              "area": "Panels & menus",
+              "file": "panelUI-shared.css"
+            },
+            {
+              "kind": "property",
+              "name": "--panel-subview-motion-easing-fade",
+              "area": "Panels & menus",
+              "file": "panelUI-shared.css"
+            },
+            {
+              "kind": "property",
+              "name": "--prompt-background-color",
+              "area": "Browser chrome",
+              "file": "widget-composer.css"
+            },
+            {
+              "kind": "property",
+              "name": "--search-add-engine-badge-fill",
+              "area": "Address bar",
+              "file": "urlbar.css"
+            },
+            {
+              "kind": "property",
+              "name": "--search-add-engine-badge-filter-deemphasized",
+              "area": "Address bar",
+              "file": "urlbar.css"
+            },
+            {
+              "kind": "property",
+              "name": "--search-add-engine-badge-stroke",
+              "area": "Address bar",
+              "file": "urlbar.css"
+            },
+            {
+              "kind": "property",
+              "name": "--sidebar-divider-position-expanded",
+              "area": "Sidebar & AI",
+              "file": "sidebar-main.css"
+            },
+            {
+              "kind": "property",
+              "name": "--sidebar-divider-size-expanded",
+              "area": "Sidebar & AI",
+              "file": "sidebar-main.css"
+            },
+            {
+              "kind": "property",
+              "name": "--sidebar-max-width",
+              "area": "Sidebar & AI",
+              "file": "sidebar.css"
+            },
+            {
+              "kind": "property",
+              "name": "--sidebar-min-width",
+              "area": "Sidebar & AI",
+              "file": "sidebar.css"
+            },
+            {
+              "kind": "property",
+              "name": "--sidebar-width",
+              "area": "Sidebar & AI",
+              "file": "sidebar.css"
+            },
+            {
+              "kind": "property",
+              "name": "--smartwindow-card-border-color",
+              "area": "Sidebar & AI",
+              "file": "ai-window-shared.css"
+            },
+            {
+              "kind": "property",
+              "name": "--smartwindow-card-border-hover",
+              "area": "Sidebar & AI",
+              "file": "ai-window-shared.css"
+            },
+            {
+              "kind": "property",
+              "name": "--smartwindow-card-shadow-highlight",
+              "area": "Sidebar & AI",
+              "file": "ai-window-shared.css"
+            },
+            {
+              "kind": "property",
+              "name": "--smartwindow-chat-bubble-background-color",
+              "area": "Sidebar & AI",
+              "file": "ai-window-shared.css"
+            },
+            {
+              "kind": "property",
+              "name": "--tab-first-padding-block-start",
+              "area": "Tabs",
+              "file": "tabs.css"
+            },
+            {
+              "kind": "property",
+              "name": "--tab-preview-motion-duration-enter",
+              "area": "Tabs",
+              "file": "tab-hover-preview.css"
+            },
+            {
+              "kind": "property",
+              "name": "--tab-preview-motion-easing",
+              "area": "Tabs",
+              "file": "tab-hover-preview.css"
+            },
+            {
+              "kind": "property",
+              "name": "--tab-preview-motion-translate-x",
+              "area": "Tabs",
+              "file": "tab-hover-preview.css"
+            },
+            {
+              "kind": "property",
+              "name": "--tab-preview-motion-translate-y",
+              "area": "Tabs",
+              "file": "tab-hover-preview.css"
+            },
+            {
+              "kind": "property",
+              "name": "--trustpanel-etp-indicator-size",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "property",
+              "name": "--trustpanel-image-redesign",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "property",
+              "name": "--trustpanel-redesign-bg-disabled",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "property",
+              "name": "--trustpanel-redesign-gradient-end",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "property",
+              "name": "--trustpanel-redesign-gradient-start",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "property",
+              "name": "--trustpanel-redesign-overlay",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "property",
+              "name": "--widget-placeholder-angle",
+              "area": "Browser chrome",
+              "file": "widget-placeholder.css"
+            },
+            {
+              "kind": "property",
+              "name": "--widget-placeholder-border-colors",
+              "area": "Browser chrome",
+              "file": "widget-placeholder.css"
+            },
+            {
+              "kind": "property",
+              "name": "--window-lock-titlebar-height",
+              "area": "Browser chrome",
+              "file": "windowLock.css"
+            }
+          ]
+        },
+        "in-content": {
+          "counts": {
+            "renames": 0,
+            "removed": 2,
+            "added": 58,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 1,
+                "added": 39
+              },
+              "id": {
+                "renames": 0,
+                "removed": 1,
+                "added": 8
+              },
+              "property": {
+                "renames": 0,
+                "removed": 0,
+                "added": 11
+              }
+            }
+          },
+          "renames": [],
+          "removed": [
+            {
+              "kind": "class",
+              "name": "ssltokens-token-count-multiple",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "id",
+              "name": "ssltokens_content",
+              "area": "In-content pages",
+              "file": "aboutNetworking.html"
+            }
+          ],
+          "added": [
+            {
+              "kind": "class",
+              "name": "AW_AI_KILLSWITCH",
+              "area": "New tab & onboarding",
+              "file": "aboutwelcome.css"
+            },
+            {
+              "kind": "class",
+              "name": "AW_MODEL_CHOICE",
+              "area": "New tab & onboarding",
+              "file": "aboutwelcome.css"
+            },
+            {
+              "kind": "class",
+              "name": "container-icon",
+              "area": "Settings",
+              "file": "sitePermissions.css"
+            },
+            {
+              "kind": "class",
+              "name": "container-name",
+              "area": "Settings",
+              "file": "sitePermissions.css"
+            },
+            {
+              "kind": "class",
+              "name": "container-pill",
+              "area": "Settings",
+              "file": "sitePermissions.css"
+            },
+            {
+              "kind": "class",
+              "name": "container-pill-unknown",
+              "area": "Settings",
+              "file": "sitePermissions.css"
+            },
+            {
+              "kind": "class",
+              "name": "dns-lookup-link",
+              "area": "In-content pages",
+              "file": "aboutNetworking.js"
+            },
+            {
+              "kind": "class",
+              "name": "share-profile-button",
+              "area": "In-content pages",
+              "file": "aboutLogging.css"
+            },
+            {
+              "kind": "class",
+              "name": "single-select-notice",
+              "area": "New tab & onboarding",
+              "file": "aboutwelcome.css"
+            },
+            {
+              "kind": "class",
+              "name": "single-select-notice-icon",
+              "area": "New tab & onboarding",
+              "file": "aboutwelcome.css"
+            },
+            {
+              "kind": "class",
+              "name": "single-select-notice-icon-wrapper",
+              "area": "New tab & onboarding",
+              "file": "aboutwelcome.css"
+            },
+            {
+              "kind": "class",
+              "name": "single-select-notice-region",
+              "area": "New tab & onboarding",
+              "file": "aboutwelcome.css"
+            },
+            {
+              "kind": "class",
+              "name": "sort-button",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-capacity-bar",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-capacity-legend",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-capacity-legend-item",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-capacity-segment",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-cert-buttons",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-cert-link",
+              "area": "In-content pages",
+              "file": "aboutNetworking.js"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-icon-expired",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-icons",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-kind-certs",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-kind-expired",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-kind-h1",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-kind-h2",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-kind-h3",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-kind-other",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-options",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-popover",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-popover-list",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-protocol-badge",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-protocol-badges",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-summary-description",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-summary-item",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-summary-list",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-summary-term",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-token-stat",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "ssltokens-token-table",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "class",
+              "name": "website-container",
+              "area": "Settings",
+              "file": "sitePermissions.css"
+            },
+            {
+              "kind": "id",
+              "name": "about-translations-split-view-close-button",
+              "area": "In-content pages",
+              "file": "about-translations.css"
+            },
+            {
+              "kind": "id",
+              "name": "containerCol",
+              "area": "Settings",
+              "file": "sitePermissions.css"
+            },
+            {
+              "kind": "id",
+              "name": "ssltokens_certs_table",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "id",
+              "name": "ssltokens_expand_tokens",
+              "area": "In-content pages",
+              "file": "aboutNetworking.html"
+            },
+            {
+              "kind": "id",
+              "name": "ssltokens_options",
+              "area": "In-content pages",
+              "file": "aboutNetworking.html"
+            },
+            {
+              "kind": "id",
+              "name": "ssltokens_popover",
+              "area": "In-content pages",
+              "file": "aboutNetworking.html"
+            },
+            {
+              "kind": "id",
+              "name": "ssltokens_show_expired",
+              "area": "In-content pages",
+              "file": "aboutNetworking.html"
+            },
+            {
+              "kind": "id",
+              "name": "ssltokens_table",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "property",
+              "name": "--badge-border-color",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "property",
+              "name": "--badge-border-radius",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "property",
+              "name": "--badge-padding-block",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "property",
+              "name": "--badge-padding-inline",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "property",
+              "name": "--badge-text-color",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "property",
+              "name": "--container-pill-color",
+              "area": "Settings",
+              "file": "sitePermissions.css"
+            },
+            {
+              "kind": "property",
+              "name": "--identity-fill-color",
+              "area": "Settings",
+              "file": "sitePermissions.css"
+            },
+            {
+              "kind": "property",
+              "name": "--single-select-notice-icon-background-color",
+              "area": "New tab & onboarding",
+              "file": "aboutwelcome.css"
+            },
+            {
+              "kind": "property",
+              "name": "--size-layout-xlarge",
+              "area": "New tab & onboarding",
+              "file": "aboutwelcome.css"
+            },
+            {
+              "kind": "property",
+              "name": "--ssltokens-capacity-fraction",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            },
+            {
+              "kind": "property",
+              "name": "--ssltokens-kind-color",
+              "area": "In-content pages",
+              "file": "aboutNetworking.css"
+            }
+          ]
+        },
+        "devtools": {
+          "counts": {
+            "renames": 0,
+            "removed": 0,
+            "added": 8,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 0,
+                "added": 7
+              },
+              "id": {
+                "renames": 0,
+                "removed": 0,
+                "added": 0
+              },
+              "property": {
+                "renames": 0,
+                "removed": 0,
+                "added": 1
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": [
+            {
+              "kind": "class",
+              "name": "actions",
+              "area": "DevTools",
+              "file": "devtools-settings-local-mode.css"
+            },
+            {
+              "kind": "class",
+              "name": "folder",
+              "area": "DevTools",
+              "file": "devtools-settings-local-mode.css"
+            },
+            {
+              "kind": "class",
+              "name": "folder-error",
+              "area": "DevTools",
+              "file": "devtools-settings-local-mode.css"
+            },
+            {
+              "kind": "class",
+              "name": "folder-row",
+              "area": "DevTools",
+              "file": "devtools-settings-local-mode.css"
+            },
+            {
+              "kind": "class",
+              "name": "navigate",
+              "area": "DevTools",
+              "file": "devtools-settings-local-mode.css"
+            },
+            {
+              "kind": "class",
+              "name": "origin-error",
+              "area": "DevTools",
+              "file": "devtools-settings-local-mode.css"
+            },
+            {
+              "kind": "class",
+              "name": "origin-row",
+              "area": "DevTools",
+              "file": "devtools-settings-local-mode.css"
+            },
+            {
+              "kind": "property",
+              "name": "--space-xsmall",
+              "area": "DevTools",
+              "file": "devtools-settings-local-mode.css"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "v162",
+      "version": "162.0",
+      "major": 162,
+      "fromVersion": "161.0",
+      "fromMajor": 161,
+      "channel": "stable",
+      "releaseDate": "2026-12-08",
+      "scopes": {
+        "chrome": {
+          "counts": {
+            "renames": 0,
+            "removed": 24,
+            "added": 103,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 10,
+                "added": 56
+              },
+              "id": {
+                "renames": 0,
+                "removed": 6,
+                "added": 18
+              },
+              "property": {
+                "renames": 0,
+                "removed": 8,
+                "added": 29
+              }
+            }
+          },
+          "renames": [],
+          "removed": [
+            {
+              "kind": "class",
+              "name": "complete",
+              "area": "Sidebar & AI",
+              "file": "aitab-tool-ui.css",
+              "stillIn": [
+                "in-content"
+              ]
+            },
+            {
+              "kind": "class",
+              "name": "complete-title",
+              "area": "Sidebar & AI",
+              "file": "aitab-tool-ui.css"
+            },
+            {
+              "kind": "class",
+              "name": "disconnected",
+              "area": "Panels & menus",
+              "file": "ipprotection-status-box.css"
+            },
+            {
+              "kind": "class",
+              "name": "generic-error",
+              "area": "Panels & menus",
+              "file": "ipprotection-status-box.css"
+            },
+            {
+              "kind": "class",
+              "name": "location-message",
+              "area": "Panels & menus",
+              "file": "ipprotection-status-box.css"
+            },
+            {
+              "kind": "class",
+              "name": "split-view-icon",
+              "area": "Tabs",
+              "file": "content-area.css"
+            },
+            {
+              "kind": "class",
+              "name": "split-view-icon-insecure",
+              "area": "Tabs",
+              "file": "content-area.css"
+            },
+            {
+              "kind": "class",
+              "name": "split-view-security-warning",
+              "area": "Tabs",
+              "file": "content-area.css"
+            },
+            {
+              "kind": "class",
+              "name": "split-view-uri",
+              "area": "Tabs",
+              "file": "content-area.css"
+            },
+            {
+              "kind": "class",
+              "name": "toolbarbutton",
+              "area": "Panels & menus",
+              "file": "ipprotection-status-card.css"
+            },
+            {
+              "kind": "id",
+              "name": "bandwidth",
+              "area": "Panels & menus",
+              "file": "ipprotection-status-box.css"
+            },
+            {
+              "kind": "id",
+              "name": "downloadsCmd_deletePrivate",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "downloadsCmd_dismissDeletePrivate",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "downloadsCmd_unblockAndOpen",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "downloadsCmd_unblockAndSave",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "sctp",
+              "area": "Browser chrome",
+              "file": "license.html"
+            },
+            {
+              "kind": "property",
+              "name": "--aitab-section-horizontal-padding",
+              "area": "Sidebar & AI",
+              "file": "aitab-base.css"
+            },
+            {
+              "kind": "property",
+              "name": "--manage-settings-end",
+              "area": "Tabs",
+              "file": "content-area.css"
+            },
+            {
+              "kind": "property",
+              "name": "--manage-settings-start",
+              "area": "Tabs",
+              "file": "content-area.css"
+            },
+            {
+              "kind": "property",
+              "name": "--sidebar-panel-scrollable-margin-inline-end",
+              "area": "Sidebar & AI",
+              "file": "sidebar.css"
+            },
+            {
+              "kind": "property",
+              "name": "--sidebar-panel-scrollable-padding-inline-end",
+              "area": "Sidebar & AI",
+              "file": "sidebar.css"
+            },
+            {
+              "kind": "property",
+              "name": "--skeleton-container-bg-color",
+              "area": "Panels & menus",
+              "file": "ipprotection-content.css"
+            },
+            {
+              "kind": "property",
+              "name": "--skeleton-placeholder-bg-color",
+              "area": "Panels & menus",
+              "file": "ipprotection-content.css"
+            },
+            {
+              "kind": "property",
+              "name": "--smartbar-width",
+              "area": "Sidebar & AI",
+              "file": "ai-window.css"
+            }
+          ],
+          "added": [
+            {
+              "kind": "class",
+              "name": "address-footer-icon",
+              "area": "Tabs",
+              "file": "content-area.css"
+            },
+            {
+              "kind": "class",
+              "name": "address-footer-icon-insecure",
+              "area": "Tabs",
+              "file": "content-area.css"
+            },
+            {
+              "kind": "class",
+              "name": "address-footer-security-warning",
+              "area": "Tabs",
+              "file": "content-area.css"
+            },
+            {
+              "kind": "class",
+              "name": "address-footer-uri",
+              "area": "Tabs",
+              "file": "content-area.css"
+            },
+            {
+              "kind": "class",
+              "name": "aitab-image",
+              "area": "Sidebar & AI",
+              "file": "aitab-image.css"
+            },
+            {
+              "kind": "class",
+              "name": "aitab-image-img",
+              "area": "Sidebar & AI",
+              "file": "aitab-image.css"
+            },
+            {
+              "kind": "class",
+              "name": "backup-message-bar",
+              "area": "Browser chrome",
+              "file": "restore-from-backup.css"
+            },
+            {
+              "kind": "class",
+              "name": "check-limit-reason",
+              "area": "Browser chrome",
+              "file": "agent-monitor-item.css"
+            },
+            {
+              "kind": "class",
+              "name": "choice",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "class",
+              "name": "choice-description",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "class",
+              "name": "choice-icon",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "class",
+              "name": "choice-icon-container",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "class",
+              "name": "choice-label",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "class",
+              "name": "choice-select",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "class",
+              "name": "choices",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "class",
+              "name": "count",
+              "area": "Sidebar & AI",
+              "file": "ai-tasks-group.css"
+            },
+            {
+              "kind": "class",
+              "name": "create-header",
+              "area": "Browser chrome",
+              "file": "agent-monitor-item.css"
+            },
+            {
+              "kind": "class",
+              "name": "create-top",
+              "area": "Browser chrome",
+              "file": "agent-monitor-item.css"
+            },
+            {
+              "kind": "class",
+              "name": "date-card",
+              "area": "Sidebar & AI",
+              "file": "sidebar-history.mjs"
+            },
+            {
+              "kind": "class",
+              "name": "default-window-toggle",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "class",
+              "name": "error-overlay",
+              "area": "Browser chrome",
+              "file": "moz-widget.css"
+            },
+            {
+              "kind": "class",
+              "name": "eye-dropper-color-value",
+              "area": "Toolkit widgets",
+              "file": "eyedropper.css"
+            },
+            {
+              "kind": "class",
+              "name": "eye-dropper-root",
+              "area": "Toolkit widgets",
+              "file": "eyedropper.css"
+            },
+            {
+              "kind": "class",
+              "name": "identity-icon-robot",
+              "area": "Browser chrome",
+              "file": "usercontext.css"
+            },
+            {
+              "kind": "class",
+              "name": "items",
+              "area": "Sidebar & AI",
+              "file": "ai-tasks-group.css"
+            },
+            {
+              "kind": "class",
+              "name": "leaving",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "class",
+              "name": "monitors-group",
+              "area": "Browser chrome",
+              "file": "monitors-display.css"
+            },
+            {
+              "kind": "class",
+              "name": "onboarding-title",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "class",
+              "name": "option-item",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-option-select.css"
+            },
+            {
+              "kind": "class",
+              "name": "option-item-avatar",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-option-select.css"
+            },
+            {
+              "kind": "class",
+              "name": "option-item-badge",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-option-select.css"
+            },
+            {
+              "kind": "class",
+              "name": "option-item-check",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-option-select.css"
+            },
+            {
+              "kind": "class",
+              "name": "option-item-content",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-option-select.css"
+            },
+            {
+              "kind": "class",
+              "name": "option-item-description",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-option-select.css"
+            },
+            {
+              "kind": "class",
+              "name": "option-item-header",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-option-select.css"
+            },
+            {
+              "kind": "class",
+              "name": "option-item-icon",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-option-select.css"
+            },
+            {
+              "kind": "class",
+              "name": "option-item-label",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-option-select.css"
+            },
+            {
+              "kind": "class",
+              "name": "option-select-button",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-option-select.css"
+            },
+            {
+              "kind": "class",
+              "name": "page-title",
+              "area": "Sidebar & AI",
+              "file": "aitab-tool-ui.css"
+            },
+            {
+              "kind": "class",
+              "name": "save-button",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "class",
+              "name": "setup-header",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "class",
+              "name": "setup-subtitle",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "class",
+              "name": "sidebar-history-card-command",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "site-card",
+              "area": "Sidebar & AI",
+              "file": "sidebar-history.mjs"
+            },
+            {
+              "kind": "class",
+              "name": "skeleton-line-outer",
+              "area": "Panels & menus",
+              "file": "ipprotection-content.css"
+            },
+            {
+              "kind": "class",
+              "name": "smart-actions-loading",
+              "area": "Toolbars & window",
+              "file": "smart-actions-toolbar.css"
+            },
+            {
+              "kind": "class",
+              "name": "submit",
+              "area": "Browser chrome",
+              "file": "widget-composer.css"
+            },
+            {
+              "kind": "class",
+              "name": "suggest-button",
+              "area": "Browser chrome",
+              "file": "agent-monitor-item.css"
+            },
+            {
+              "kind": "class",
+              "name": "suggest-status",
+              "area": "Browser chrome",
+              "file": "agent-monitor-item.css"
+            },
+            {
+              "kind": "class",
+              "name": "suggesting",
+              "area": "Browser chrome",
+              "file": "agent-monitor-item.css"
+            },
+            {
+              "kind": "class",
+              "name": "unlimited-bandwidth",
+              "area": "Panels & menus",
+              "file": "ipprotection-content.css"
+            },
+            {
+              "kind": "class",
+              "name": "urlbarView-result-menu",
+              "area": "Address bar",
+              "file": "view-nova.css"
+            },
+            {
+              "kind": "class",
+              "name": "welcome",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "class",
+              "name": "welcome-logo",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "class",
+              "name": "welcome-subtitle",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "class",
+              "name": "welcome-title",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "id",
+              "name": "compose-button",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "id",
+              "name": "downloadsPanel-privateBrowsing-acceptButton",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "downloadsPanel-privateBrowsing-deleteButton",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "locations-subview-set-default-promo",
+              "area": "Panels & menus",
+              "file": "locations-subview.css"
+            },
+            {
+              "kind": "id",
+              "name": "onboarding-root",
+              "area": "Browser chrome",
+              "file": "firstrun.css"
+            },
+            {
+              "kind": "id",
+              "name": "sidebar-history-context-delete-card",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "sidebar-history-context-forget-card-site",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "sign-in-button",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "id",
+              "name": "sign-in-illustration",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "id",
+              "name": "sign-in-learn-more",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "id",
+              "name": "sign-in-prompt",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "id",
+              "name": "sign-in-title",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "id",
+              "name": "smart-actions-toolbar",
+              "area": "Toolbars & window",
+              "file": "smart-actions-toolbar.css"
+            },
+            {
+              "kind": "id",
+              "name": "trackercount-toggle",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trackercount-toggle-checkbox-container",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "trackercount-toggle-label",
+              "area": "Toolbars & window",
+              "file": "browser.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trackercount-toggle-section",
+              "area": "Panels & menus",
+              "file": "panel.css"
+            },
+            {
+              "kind": "id",
+              "name": "vpn-location-button",
+              "area": "Panels & menus",
+              "file": "ipprotection-content.css"
+            },
+            {
+              "kind": "property",
+              "name": "--aitab-image-background-color",
+              "area": "Sidebar & AI",
+              "file": "aitab-image.css"
+            },
+            {
+              "kind": "property",
+              "name": "--aitab-image-radius",
+              "area": "Sidebar & AI",
+              "file": "aitab-image.css"
+            },
+            {
+              "kind": "property",
+              "name": "--backup-filepicker-input",
+              "area": "Browser chrome",
+              "file": "restore-from-backup.css"
+            },
+            {
+              "kind": "property",
+              "name": "--clarifying-badge-text-color",
+              "area": "Sidebar & AI",
+              "file": "ai-clarifying-question.css"
+            },
+            {
+              "kind": "property",
+              "name": "--eyedropper-page-height",
+              "area": "Toolkit widgets",
+              "file": "eyedropper.css"
+            },
+            {
+              "kind": "property",
+              "name": "--eyedropper-page-left",
+              "area": "Toolkit widgets",
+              "file": "eyedropper.css"
+            },
+            {
+              "kind": "property",
+              "name": "--eyedropper-page-top",
+              "area": "Toolkit widgets",
+              "file": "eyedropper.css"
+            },
+            {
+              "kind": "property",
+              "name": "--eyedropper-page-width",
+              "area": "Toolkit widgets",
+              "file": "eyedropper.css"
+            },
+            {
+              "kind": "property",
+              "name": "--onboarding-border-color",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "property",
+              "name": "--onboarding-heading-background",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "property",
+              "name": "--onboarding-heading-color",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "property",
+              "name": "--onboarding-icon-color",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-onboarding.css"
+            },
+            {
+              "kind": "property",
+              "name": "--progress-icon-fill-loading",
+              "area": "Browser chrome",
+              "file": "migration-wizard.css"
+            },
+            {
+              "kind": "property",
+              "name": "--sidebar-launcher-border",
+              "area": "Sidebar & AI",
+              "file": "sidebar.css"
+            },
+            {
+              "kind": "property",
+              "name": "--sidebar-panel-padding-inline",
+              "area": "Sidebar & AI",
+              "file": "sidebar-opentabs.css"
+            },
+            {
+              "kind": "property",
+              "name": "--sign-in-background-color",
+              "area": "Sidebar & AI",
+              "file": "sidebar-widget-studio.css"
+            },
+            {
+              "kind": "property",
+              "name": "--smartwindow-option-select-max-width",
+              "area": "Sidebar & AI",
+              "file": "smartwindow-option-select.css"
+            },
+            {
+              "kind": "property",
+              "name": "--uitour-highlight-background-color-base",
+              "area": "Browser chrome",
+              "file": "UITour.css"
+            },
+            {
+              "kind": "property",
+              "name": "--uitour-highlight-border-color-animation-middle",
+              "area": "Browser chrome",
+              "file": "UITour.css"
+            },
+            {
+              "kind": "property",
+              "name": "--uitour-highlight-border-color-animation-start",
+              "area": "Browser chrome",
+              "file": "UITour.css"
+            },
+            {
+              "kind": "property",
+              "name": "--vpn-enrollment-background-color",
+              "area": "Panels & menus",
+              "file": "ipprotection-content.css"
+            },
+            {
+              "kind": "property",
+              "name": "--widget-composer-background-color",
+              "area": "Browser chrome",
+              "file": "widget-composer.css"
+            },
+            {
+              "kind": "property",
+              "name": "--widget-composer-border-color",
+              "area": "Browser chrome",
+              "file": "widget-composer.css"
+            },
+            {
+              "kind": "property",
+              "name": "--widget-composer-border-gradient",
+              "area": "Browser chrome",
+              "file": "widget-composer.css"
+            },
+            {
+              "kind": "property",
+              "name": "--widget-composer-glow-color",
+              "area": "Browser chrome",
+              "file": "widget-composer.css"
+            },
+            {
+              "kind": "property",
+              "name": "--widget-composer-inactive-background-color",
+              "area": "Browser chrome",
+              "file": "widget-composer.css"
+            },
+            {
+              "kind": "property",
+              "name": "--widget-composer-outline-color",
+              "area": "Browser chrome",
+              "file": "widget-composer.css"
+            },
+            {
+              "kind": "property",
+              "name": "--widget-composer-outline-offset",
+              "area": "Browser chrome",
+              "file": "widget-composer.css"
+            },
+            {
+              "kind": "property",
+              "name": "--widget-composer-selection-color",
+              "area": "Browser chrome",
+              "file": "widget-composer.css"
+            }
+          ]
+        },
+        "in-content": {
+          "counts": {
+            "renames": 0,
+            "removed": 284,
+            "added": 25,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 90,
+                "added": 5
+              },
+              "id": {
+                "renames": 0,
+                "removed": 189,
+                "added": 12
+              },
+              "property": {
+                "renames": 0,
+                "removed": 5,
+                "added": 8
+              }
+            }
+          },
+          "renames": [],
+          "removed": [
+            {
+              "kind": "class",
+              "name": "actionIcon",
+              "area": "Settings",
+              "file": "applications.css"
+            },
+            {
+              "kind": "class",
+              "name": "actionable",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "all-cookies-option",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "all-third-party-cookies-option",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "all-third-party-cookies-private-windows-option",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "androidIcon",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "arrowhead",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "autoplay-icon",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "button-icon",
+              "area": "Settings",
+              "file": "privacy.css",
+              "stillIn": [
+                "chrome",
+                "devtools"
+              ]
+            },
+            {
+              "kind": "class",
+              "name": "camera-icon",
+              "area": "Settings",
+              "file": "privacy.css",
+              "stillIn": [
+                "chrome"
+              ]
+            },
+            {
+              "kind": "class",
+              "name": "content-blocking-checkbox",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "content-blocking-exceptions",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "content-blocking-extra-blocking-desc",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "content-blocking-label",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "content-blocking-reload-desc-container",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "content-blocking-reload-description",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "content-blocking-warning",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "content-blocking-warning-description",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "content-blocking-warning-image",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "content-blocking-warning-title",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "cross-site-cookies-option",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "cryptominers-option",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "custom-option",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "description-with-side-element",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "desktop-notification-icon",
+              "area": "Settings",
+              "file": "privacy.css",
+              "stillIn": [
+                "chrome"
+              ]
+            },
+            {
+              "kind": "class",
+              "name": "dnsOverHttps-grid-row",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "doh-expand-section",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "doh-label",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "doh-status-label",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "extra-information-label",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "fingerprinters-option",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "fxaAccountBoxButtons",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "fxaLoginRejectedWarning",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "fxaMobilePromo",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "fxaMobilePromo-android",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "fxaMobilePromo-ios",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "fxaProfileImage",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "fxaSyncIllustration",
+              "area": "Settings",
+              "file": "preferences.css",
+              "stillIn": [
+                "chrome"
+              ]
+            },
+            {
+              "kind": "class",
+              "name": "geo-icon",
+              "area": "Settings",
+              "file": "privacy.css",
+              "stillIn": [
+                "chrome"
+              ]
+            },
+            {
+              "kind": "class",
+              "name": "highlighting-group",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "iOSIcon",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "info-box-container",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "info-icon",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "info-icon-container",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "l10nArgsEmailAddress",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "learnMore",
+              "area": "Settings",
+              "file": "preferences.css",
+              "stillIn": [
+                "chrome"
+              ]
+            },
+            {
+              "kind": "class",
+              "name": "local-network-icon",
+              "area": "Settings",
+              "file": "privacy.css",
+              "stillIn": [
+                "chrome"
+              ]
+            },
+            {
+              "kind": "class",
+              "name": "loopback-network-icon",
+              "area": "Settings",
+              "file": "privacy.css",
+              "stillIn": [
+                "chrome"
+              ]
+            },
+            {
+              "kind": "class",
+              "name": "microphone-icon",
+              "area": "Settings",
+              "file": "privacy.css",
+              "stillIn": [
+                "chrome"
+              ]
+            },
+            {
+              "kind": "class",
+              "name": "midi-icon",
+              "area": "Settings",
+              "file": "privacy.css",
+              "stillIn": [
+                "chrome"
+              ]
+            },
+            {
+              "kind": "class",
+              "name": "mozilla-product-item",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "needs-account-ready",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "openLink",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "pb-trackers-option",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "permission-icon",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "privacy-detailedoption",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "privacy-detailedoption-description",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "privacy-extra-information",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "product-description-box",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "product-title",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "qr-code-box",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "qr-code-box-image",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "qr-code-box-image-wrapper",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "qr-code-box-logo",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "qr-code-box-title",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "qr-code-link",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "qr-code-title-label",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "reject-trackers-ui",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "reject-trackers-warning-icon",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "reload-tabs",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "reload-tabs-button",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "searchEngineAction",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "separator",
+              "area": "Settings",
+              "file": "preferences.css",
+              "stillIn": [
+                "chrome",
+                "devtools"
+              ]
+            },
+            {
+              "kind": "class",
+              "name": "serial-icon",
+              "area": "Settings",
+              "file": "privacy.css",
+              "stillIn": [
+                "chrome"
+              ]
+            },
+            {
+              "kind": "class",
+              "name": "smaller-font-size",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "social-media-option",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "speaker-icon",
+              "area": "Settings",
+              "file": "privacy.css",
+              "stillIn": [
+                "chrome"
+              ]
+            },
+            {
+              "kind": "class",
+              "name": "sync-configured",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "sync-engine-image",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "sync-group",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "sync-info-box",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "tail-with-learn-more",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "third-party-tracking-cookies-option",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "third-party-tracking-cookies-plus-isolate-option",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "tip-caption",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "trackers-option",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "typeIcon",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "class",
+              "name": "unvisited-cookies-option",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "class",
+              "name": "warning-description",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "class",
+              "name": "xr-icon",
+              "area": "Settings",
+              "file": "privacy.css",
+              "stillIn": [
+                "chrome"
+              ]
+            },
+            {
+              "kind": "id",
+              "name": "DoHCategory",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "actionColumn",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "addEngineButton",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "addEngines",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "addEnginesBox",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "allowSmartSize",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "applicationsGroup",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "askBeforeHandling",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "blockCookies",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "blockCookiesMenu",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "id",
+              "name": "blockCookiesSocialMedia",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "blocklistsTree",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "breachAlerts",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "breachAlertsBox",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "breachAlertsLearnMoreLink",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "browserPrivacyCategory",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "changeMasterPassword",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "connect-another-device",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingBaselineExceptionsCustom",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingBaselineExceptionsStrict",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingBlockCookiesCheckbox",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingCategories",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingCategoryRadio",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingChangeCookieSettings",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingConvenienceExceptionsCustom",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingConvenienceExceptionsStrict",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingCryptominersCheckbox",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingCryptominersOption",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingCustomDesc",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingDescription",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingDisableTrackingProtectionExtension",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingFingerprintersCheckbox",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingFingerprintersOption",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingFingerprintingProtectionCheckbox",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingHeader",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingLearnMore",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingOptionCustom",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingOptionStandard",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingOptionStrict",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingTrackingProtectionCheckbox",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "contentBlockingTrackingProtectionExtensionContentLabel",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "customArrow",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "customRadio",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "default-desc-3-learn-more",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "default-desc-5-learn-more",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "defaultEngine",
+              "area": "Settings",
+              "file": "search.js"
+            },
+            {
+              "kind": "id",
+              "name": "deleteOnCloseNote",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "id",
+              "name": "disablePasswordManagerExtension",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dismissedSuggestions",
+              "area": "Settings",
+              "file": "search.css"
+            },
+            {
+              "kind": "id",
+              "name": "dnsOverHttps-grid",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "dohBox",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohCategories",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohCategoryRadioGroup",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohDefaultArrow",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohDefaultRadio",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohDescription",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohEnabledArrow",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohEnabledInputField",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohEnabledRadio",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohEnabledResolverChoices",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohExceptionsButton",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "id",
+              "name": "dohGroupMessage",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohLearnMore",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohOffRadio",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohOptionDefault",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohOptionEnabled",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohOptionOff",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohOptionStrict",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohResolver",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohStatus",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohStatusLearnMore",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohStatusSection",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohSteeringStatus",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohStrictArrow",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohStrictInputField",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohStrictRadio",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "dohStrictResolverChoices",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "editEngineButton",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "engineChildren",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "engineKeyword",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "engineName",
+              "area": "Settings",
+              "file": "preferences.xhtml",
+              "stillIn": [
+                "chrome"
+              ]
+            },
+            {
+              "kind": "id",
+              "name": "engineShown",
+              "area": "Settings",
+              "file": "search.css"
+            },
+            {
+              "kind": "id",
+              "name": "etpStandardTCPBox",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "etpStatusCard",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "filesAndApplicationsCategory",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "filter",
+              "area": "Settings",
+              "file": "preferences.css",
+              "stillIn": [
+                "devtools"
+              ]
+            },
+            {
+              "kind": "id",
+              "name": "fingerprintingProtectionMenu",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "id",
+              "name": "fips-desc",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "fips-title",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "firefox-mobile",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "firefox-relay",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "firefoxAccountCategory",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "formAutofillGroupBox",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "fpiIncompatibilityWarning",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "id",
+              "name": "fxaCancelChangeDeviceName",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "fxaChangeDeviceName",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "fxaContentWrapper",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "fxaDeviceName",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "fxaDisplayName",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "fxaDisplayNameHeading",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "fxaEmailAddress",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "fxaGroup",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "fxaLoginRejected",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "fxaLoginStatus",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "fxaLoginUnverified",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "fxaNoLoginStatus",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "fxaSaveChangeDeviceName",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "fxaSyncComputerName",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "fxaUnlinkButton",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "generatePasswords",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "generatePasswordsBox",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "handleNewFileTypes",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "handleNewFileTypesDesc",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "handlersView",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "handlersViewHeader",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "hasFxaAccount",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "historyButtons",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "historyCustomPane",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "historyDontRememberPane",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "historyPane",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "isolateCookiesSocialMedia",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "keepRow",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "masterPasswordRow",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "mdn",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "moreFromMozillaCategory",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "moreFromMozillaCategory-header",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "mozilla-monitor",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "mozilla-vpn",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "noFxaAccount",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "noFxaCaption",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "noFxaDescription",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "nonTechnicalPrivacyGroup",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "oneClickSearchProvidersGroup",
+              "area": "Settings",
+              "file": "search.css"
+            },
+            {
+              "kind": "id",
+              "name": "openChangeProfileImage",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "openWindowsPasskeySettings",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "id",
+              "name": "osReauthCheckbox",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "osReauthRow",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "panePrivacy",
+              "area": "Settings",
+              "file": "privacy.js"
+            },
+            {
+              "kind": "id",
+              "name": "passwordAutofillCheckbox",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "passwordExceptions",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "passwordManagerExtensionContent",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "passwordSettings",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "passwordsGroup",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "primaryPasswordLearnMoreLink",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "privacyDataFeatureRecommendationDisabled",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "privacyDataFeatureRecommendationEnabled",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "privacyDataFeatureRecommendationRadioGroup",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "privacyPanelGroup",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "privacySegmentationSection",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "rejectReSignIn",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "rejectUnlinkFxaAccount",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "relayIntegration",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "relayIntegrationBox",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "relayIntegrationLearnMoreLink",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "removeEngineButton",
+              "area": "Settings",
+              "file": "search.css"
+            },
+            {
+              "kind": "id",
+              "name": "restoreDefaultSearchEngines",
+              "area": "Settings",
+              "file": "search.css"
+            },
+            {
+              "kind": "id",
+              "name": "rfpIncompatibilityWarning",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "id",
+              "name": "saveForNewTypes",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "savePasswords",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "searchCategory",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "securityCategory",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "selectionCol",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "showPasswords",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "signonBundle",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "simple",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "standardArrow",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "standardRadio",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "strictArrow",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "strictRadio",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "syncChangeOptions",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "syncConnectAnotherDevice",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "syncStatusContainer",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "syncStatusTitle",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "tcp-learn-more-link",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "template-paneMoreFromMozilla",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "template-panePrivacy",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "template-paneSearch",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "template-paneSync",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trackingGroup",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "id",
+              "name": "trackingProtectionExceptions",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "trackingProtectionMenu",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "id",
+              "name": "trackingProtectionShield",
+              "area": "Settings",
+              "file": "privacy.css"
+            },
+            {
+              "kind": "id",
+              "name": "typeColumn",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "unverifiedUnlinkFxaAccount",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "useFirefoxSync",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "id",
+              "name": "useMasterPassword",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "verifiedManage",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "verifyFxaAccount",
+              "area": "Settings",
+              "file": "preferences.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "weavePrefsDeck",
+              "area": "Settings",
+              "file": "preferences.css"
+            },
+            {
+              "kind": "property",
+              "name": "--app-handler-icon",
+              "area": "Settings",
+              "file": "applications.css"
+            },
+            {
+              "kind": "property",
+              "name": "--cue-writing-mode",
+              "area": "Media controls",
+              "file": "videocontrols.css"
+            },
+            {
+              "kind": "property",
+              "name": "--menuitem-icon",
+              "area": "Settings",
+              "file": "applications.css",
+              "stillIn": [
+                "chrome"
+              ]
+            },
+            {
+              "kind": "property",
+              "name": "--newtab-icon-primary-color",
+              "area": "In-content pages",
+              "file": "aboutPolicies.css"
+            },
+            {
+              "kind": "property",
+              "name": "--section-highlight-background-color",
+              "area": "Settings",
+              "file": "privacy.css"
+            }
+          ],
+          "added": [
+            {
+              "kind": "class",
+              "name": "fxview-tab-row-pinned-context-line",
+              "area": "Firefox View",
+              "file": "opentabs-tab-row.css"
+            },
+            {
+              "kind": "class",
+              "name": "logging-section",
+              "area": "In-content pages",
+              "file": "aboutWebauthn.html"
+            },
+            {
+              "kind": "class",
+              "name": "logo-separator",
+              "area": "New tab & onboarding",
+              "file": "aboutwelcome.css"
+            },
+            {
+              "kind": "class",
+              "name": "rtamo-icon-wrapper",
+              "area": "New tab & onboarding",
+              "file": "aboutwelcome.css"
+            },
+            {
+              "kind": "class",
+              "name": "rtamo-logo",
+              "area": "New tab & onboarding",
+              "file": "aboutwelcome.css"
+            },
+            {
+              "kind": "id",
+              "name": "changePrimaryPassword",
+              "area": "Settings",
+              "file": "passwords-autofill.mjs"
+            },
+            {
+              "kind": "id",
+              "name": "clear-logging-button",
+              "area": "In-content pages",
+              "file": "aboutWebauthn.html"
+            },
+            {
+              "kind": "id",
+              "name": "logging-section",
+              "area": "In-content pages",
+              "file": "aboutWebauthn.html"
+            },
+            {
+              "kind": "id",
+              "name": "logging-section-title",
+              "area": "In-content pages",
+              "file": "aboutWebauthn.html"
+            },
+            {
+              "kind": "id",
+              "name": "logging-tab-button",
+              "area": "In-content pages",
+              "file": "aboutWebauthn.html"
+            },
+            {
+              "kind": "id",
+              "name": "start-logging-button",
+              "area": "In-content pages",
+              "file": "aboutWebauthn.html"
+            },
+            {
+              "kind": "id",
+              "name": "stop-logging-button",
+              "area": "In-content pages",
+              "file": "aboutWebauthn.html"
+            },
+            {
+              "kind": "id",
+              "name": "syncCwtsMigrationNotification",
+              "area": "Settings",
+              "file": "syncChooseWhatToSync.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "syncCwtsMigrationNotificationContainer",
+              "area": "Settings",
+              "file": "syncChooseWhatToSync.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "syncCwtsMigrationNotificationLearnMore",
+              "area": "Settings",
+              "file": "syncChooseWhatToSync.xhtml"
+            },
+            {
+              "kind": "id",
+              "name": "usePrimaryPassword",
+              "area": "Settings",
+              "file": "passwords-autofill.mjs"
+            },
+            {
+              "kind": "id",
+              "name": "webauthn-log",
+              "area": "In-content pages",
+              "file": "aboutWebauthn.css"
+            },
+            {
+              "kind": "property",
+              "name": "--color-violet-desaturated-10",
+              "area": "New tab & onboarding",
+              "file": "aboutwelcome.css"
+            },
+            {
+              "kind": "property",
+              "name": "--context-line-gap",
+              "area": "Firefox View",
+              "file": "opentabs-tab-row.css"
+            },
+            {
+              "kind": "property",
+              "name": "--context-line-thickness",
+              "area": "Firefox View",
+              "file": "opentabs-tab-row.css"
+            },
+            {
+              "kind": "property",
+              "name": "--error-page-card-margin-block-start",
+              "area": "Error pages",
+              "file": "error-pages.css"
+            },
+            {
+              "kind": "property",
+              "name": "--error-page-card-width",
+              "area": "Error pages",
+              "file": "error-pages.css"
+            },
+            {
+              "kind": "property",
+              "name": "--opacity-deemphasized-strong",
+              "area": "In-content pages",
+              "file": "aboutPrivateBrowsing.css"
+            },
+            {
+              "kind": "property",
+              "name": "--size-layout-small",
+              "area": "In-content pages",
+              "file": "aboutPrivateBrowsing.css"
+            },
+            {
+              "kind": "property",
+              "name": "--size-layout-xsmall",
+              "area": "In-content pages",
+              "file": "aboutPrivateBrowsing.css"
+            }
+          ]
+        },
+        "devtools": {
+          "counts": {
+            "renames": 0,
+            "removed": 13,
+            "added": 9,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 4,
+                "added": 0
+              },
+              "id": {
+                "renames": 0,
+                "removed": 0,
+                "added": 2
+              },
+              "property": {
+                "renames": 0,
+                "removed": 9,
+                "added": 7
+              }
+            }
+          },
+          "renames": [],
+          "removed": [
+            {
+              "kind": "class",
+              "name": "eye-dropper-canvas",
+              "area": "DevTools",
+              "file": "highlighters.css"
+            },
+            {
+              "kind": "class",
+              "name": "eye-dropper-color-container",
+              "area": "DevTools",
+              "file": "highlighters.css"
+            },
+            {
+              "kind": "class",
+              "name": "eye-dropper-color-preview",
+              "area": "DevTools",
+              "file": "highlighters.css"
+            },
+            {
+              "kind": "class",
+              "name": "eye-dropper-root",
+              "area": "DevTools",
+              "file": "highlighters.css",
+              "stillIn": [
+                "chrome"
+              ]
+            },
+            {
+              "kind": "property",
+              "name": "--background-color",
+              "area": "DevTools",
+              "file": "highlighters.css",
+              "stillIn": [
+                "chrome"
+              ]
+            },
+            {
+              "kind": "property",
+              "name": "--label-height",
+              "area": "DevTools",
+              "file": "highlighters.css"
+            },
+            {
+              "kind": "property",
+              "name": "--label-horizontal-center",
+              "area": "DevTools",
+              "file": "highlighters.css"
+            },
+            {
+              "kind": "property",
+              "name": "--label-horizontal-left",
+              "area": "DevTools",
+              "file": "highlighters.css"
+            },
+            {
+              "kind": "property",
+              "name": "--label-horizontal-right",
+              "area": "DevTools",
+              "file": "highlighters.css"
+            },
+            {
+              "kind": "property",
+              "name": "--label-vertical-top",
+              "area": "DevTools",
+              "file": "highlighters.css"
+            },
+            {
+              "kind": "property",
+              "name": "--label-width",
+              "area": "DevTools",
+              "file": "highlighters.css"
+            },
+            {
+              "kind": "property",
+              "name": "--magnifier-height",
+              "area": "DevTools",
+              "file": "highlighters.css"
+            },
+            {
+              "kind": "property",
+              "name": "--magnifier-width",
+              "area": "DevTools",
+              "file": "highlighters.css"
+            }
+          ],
+          "added": [
+            {
+              "kind": "id",
+              "name": "input",
+              "area": "DevTools",
+              "file": "devtools-settings-body-limit.css"
+            },
+            {
+              "kind": "id",
+              "name": "text",
+              "area": "DevTools",
+              "file": "devtools-settings-body-limit.css"
+            },
+            {
+              "kind": "property",
+              "name": "--border-color-error",
+              "area": "DevTools",
+              "file": "devtools-settings-body-limit.css"
+            },
+            {
+              "kind": "property",
+              "name": "--input-border",
+              "area": "DevTools",
+              "file": "devtools-settings-body-limit.css"
+            },
+            {
+              "kind": "property",
+              "name": "--input-border-radius",
+              "area": "DevTools",
+              "file": "devtools-settings-body-limit.css"
+            },
+            {
+              "kind": "property",
+              "name": "--input-min-height",
+              "area": "DevTools",
+              "file": "devtools-settings-body-limit.css"
+            },
+            {
+              "kind": "property",
+              "name": "--input-text-color",
+              "area": "DevTools",
+              "file": "devtools-settings-body-limit.css"
+            },
+            {
+              "kind": "property",
+              "name": "--space-medium",
+              "area": "DevTools",
+              "file": "devtools-settings-body-limit.css"
+            },
+            {
+              "kind": "property",
+              "name": "--text-color-error",
+              "area": "DevTools",
+              "file": "devtools-settings-body-limit.css"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "v161",
+      "version": "161.0",
+      "major": 161,
+      "fromVersion": "160.0",
+      "fromMajor": 160,
+      "channel": "release",
+      "releaseDate": "2026-11-24",
+      "summaryOnly": true,
+      "scopes": {
+        "chrome": {
+          "counts": {
+            "renames": 0,
+            "removed": 24,
+            "added": 135,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 0,
+                "added": 39
+              },
+              "id": {
+                "renames": 0,
+                "removed": 1,
+                "added": 23
+              },
+              "property": {
+                "renames": 0,
+                "removed": 23,
+                "added": 73
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        },
+        "in-content": {
+          "counts": {
+            "renames": 0,
+            "removed": 19,
+            "added": 46,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 4,
+                "added": 20
+              },
+              "id": {
+                "renames": 0,
+                "removed": 11,
+                "added": 14
+              },
+              "property": {
+                "renames": 0,
+                "removed": 4,
+                "added": 12
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        },
+        "devtools": {
+          "counts": {
+            "renames": 0,
+            "removed": 0,
+            "added": 3,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 0,
+                "added": 3
+              },
+              "id": {
+                "renames": 0,
+                "removed": 0,
+                "added": 0
+              },
+              "property": {
+                "renames": 0,
+                "removed": 0,
+                "added": 0
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        }
+      }
+    },
+    {
+      "id": "v160",
+      "version": "160.0",
+      "major": 160,
+      "fromVersion": "159.0",
+      "fromMajor": 159,
+      "channel": "release",
+      "releaseDate": "2026-11-10",
+      "summaryOnly": true,
+      "scopes": {
+        "chrome": {
+          "counts": {
+            "renames": 1,
+            "removed": 23,
+            "added": 106,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 13,
+                "added": 23
+              },
+              "id": {
+                "renames": 0,
+                "removed": 4,
+                "added": 27
+              },
+              "property": {
+                "renames": 1,
+                "removed": 6,
+                "added": 56
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        },
+        "in-content": {
+          "counts": {
+            "renames": 0,
+            "removed": 1,
+            "added": 77,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 0,
+                "added": 12
+              },
+              "id": {
+                "renames": 0,
+                "removed": 0,
+                "added": 14
+              },
+              "property": {
+                "renames": 0,
+                "removed": 1,
+                "added": 51
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        },
+        "devtools": {
+          "counts": {
+            "renames": 0,
+            "removed": 1,
+            "added": 13,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 1,
+                "added": 3
+              },
+              "id": {
+                "renames": 0,
+                "removed": 0,
+                "added": 0
+              },
+              "property": {
+                "renames": 0,
+                "removed": 0,
+                "added": 10
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        }
+      }
+    },
+    {
+      "id": "v159",
+      "version": "159.0",
+      "major": 159,
+      "fromVersion": "158.0",
+      "fromMajor": 158,
+      "channel": "release",
+      "releaseDate": "2026-10-27",
+      "summaryOnly": true,
+      "scopes": {
+        "chrome": {
+          "counts": {
+            "renames": 45,
+            "removed": 32,
+            "added": 120,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 10,
+                "added": 66
+              },
+              "id": {
+                "renames": 0,
+                "removed": 7,
+                "added": 13
+              },
+              "property": {
+                "renames": 45,
+                "removed": 15,
+                "added": 41
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        },
+        "in-content": {
+          "counts": {
+            "renames": 0,
+            "removed": 5,
+            "added": 79,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 1,
+                "added": 11
+              },
+              "id": {
+                "renames": 0,
+                "removed": 0,
+                "added": 1
+              },
+              "property": {
+                "renames": 0,
+                "removed": 4,
+                "added": 67
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        },
+        "devtools": {
+          "counts": {
+            "renames": 0,
+            "removed": 0,
+            "added": 2,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 0,
+                "added": 2
+              },
+              "id": {
+                "renames": 0,
+                "removed": 0,
+                "added": 0
+              },
+              "property": {
+                "renames": 0,
+                "removed": 0,
+                "added": 0
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        }
+      }
+    },
+    {
+      "id": "v158",
+      "version": "158.0",
+      "major": 158,
+      "fromVersion": "157.0",
+      "fromMajor": 157,
+      "channel": "release",
+      "releaseDate": "2026-10-13",
+      "summaryOnly": true,
+      "scopes": {
+        "chrome": {
+          "counts": {
+            "renames": 11,
+            "removed": 75,
+            "added": 169,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 22,
+                "added": 76
+              },
+              "id": {
+                "renames": 0,
+                "removed": 29,
+                "added": 18
+              },
+              "property": {
+                "renames": 11,
+                "removed": 24,
+                "added": 75
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        },
+        "in-content": {
+          "counts": {
+            "renames": 3,
+            "removed": 46,
+            "added": 66,
+            "byKind": {
+              "class": {
+                "renames": 3,
+                "removed": 15,
+                "added": 22
+              },
+              "id": {
+                "renames": 3,
+                "removed": 22,
+                "added": 18
+              },
+              "property": {
+                "renames": 0,
+                "removed": 9,
+                "added": 26
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        },
+        "devtools": {
+          "counts": {
+            "renames": 0,
+            "removed": 0,
+            "added": 0,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 0,
+                "added": 0
+              },
+              "id": {
+                "renames": 0,
+                "removed": 0,
+                "added": 0
+              },
+              "property": {
+                "renames": 0,
+                "removed": 0,
+                "added": 0
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        }
+      }
+    },
+    {
+      "id": "v157",
+      "version": "157.0",
+      "major": 157,
+      "fromVersion": "156.0",
+      "fromMajor": 156,
+      "channel": "release",
+      "releaseDate": "2026-09-29",
+      "summaryOnly": true,
+      "scopes": {
+        "chrome": {
+          "counts": {
+            "renames": 2,
+            "removed": 73,
+            "added": 143,
+            "byKind": {
+              "class": {
+                "renames": 1,
+                "removed": 8,
+                "added": 52
+              },
+              "id": {
+                "renames": 0,
+                "removed": 9,
+                "added": 18
+              },
+              "property": {
+                "renames": 1,
+                "removed": 56,
+                "added": 73
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        },
+        "in-content": {
+          "counts": {
+            "renames": 0,
+            "removed": 14,
+            "added": 102,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 8,
+                "added": 63
+              },
+              "id": {
+                "renames": 0,
+                "removed": 0,
+                "added": 7
+              },
+              "property": {
+                "renames": 0,
+                "removed": 6,
+                "added": 32
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        },
+        "devtools": {
+          "counts": {
+            "renames": 0,
+            "removed": 0,
+            "added": 3,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 0,
+                "added": 1
+              },
+              "id": {
+                "renames": 0,
+                "removed": 0,
+                "added": 2
+              },
+              "property": {
+                "renames": 0,
+                "removed": 0,
+                "added": 0
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        }
+      }
+    },
+    {
+      "id": "v156",
+      "version": "156.0",
+      "major": 156,
+      "fromVersion": "155.0",
+      "fromMajor": 155,
+      "channel": "release",
+      "releaseDate": "2026-09-15",
+      "summaryOnly": true,
+      "scopes": {
+        "chrome": {
+          "counts": {
+            "renames": 0,
+            "removed": 29,
+            "added": 62,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 20,
+                "added": 20
+              },
+              "id": {
+                "renames": 0,
+                "removed": 2,
+                "added": 21
+              },
+              "property": {
+                "renames": 0,
+                "removed": 7,
+                "added": 21
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        },
+        "in-content": {
+          "counts": {
+            "renames": 0,
+            "removed": 1,
+            "added": 63,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 0,
+                "added": 38
+              },
+              "id": {
+                "renames": 0,
+                "removed": 1,
+                "added": 15
+              },
+              "property": {
+                "renames": 0,
+                "removed": 0,
+                "added": 10
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        },
+        "devtools": {
+          "counts": {
+            "renames": 0,
+            "removed": 0,
+            "added": 2,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 0,
+                "added": 0
+              },
+              "id": {
+                "renames": 0,
+                "removed": 0,
+                "added": 1
+              },
+              "property": {
+                "renames": 0,
+                "removed": 0,
+                "added": 1
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        }
+      }
+    },
+    {
+      "id": "v155",
+      "version": "155.0",
+      "major": 155,
+      "fromVersion": "154.0",
+      "fromMajor": 154,
+      "channel": "release",
+      "releaseDate": "2026-09-01",
+      "summaryOnly": true,
+      "scopes": {
+        "chrome": {
+          "counts": {
+            "renames": 0,
+            "removed": 83,
+            "added": 260,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 27,
+                "added": 134
+              },
+              "id": {
+                "renames": 0,
+                "removed": 26,
+                "added": 59
+              },
+              "property": {
+                "renames": 0,
+                "removed": 30,
+                "added": 67
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        },
+        "in-content": {
+          "counts": {
+            "renames": 0,
+            "removed": 16,
+            "added": 43,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 7,
+                "added": 32
+              },
+              "id": {
+                "renames": 0,
+                "removed": 9,
+                "added": 6
+              },
+              "property": {
+                "renames": 0,
+                "removed": 0,
+                "added": 5
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        },
+        "devtools": {
+          "counts": {
+            "renames": 2,
+            "removed": 9,
+            "added": 50,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 5,
+                "added": 15
+              },
+              "id": {
+                "renames": 2,
+                "removed": 1,
+                "added": 20
+              },
+              "property": {
+                "renames": 0,
+                "removed": 3,
+                "added": 15
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        }
+      }
+    },
+    {
+      "id": "v154",
+      "version": "154.0",
+      "major": 154,
+      "fromVersion": "153.0",
+      "fromMajor": 153,
+      "channel": "release",
+      "releaseDate": "2026-08-18",
+      "summaryOnly": true,
+      "scopes": {
+        "chrome": {
+          "counts": {
+            "renames": 10,
+            "removed": 90,
+            "added": 417,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 10,
+                "added": 156
+              },
+              "id": {
+                "renames": 1,
+                "removed": 18,
+                "added": 98
+              },
+              "property": {
+                "renames": 9,
+                "removed": 62,
+                "added": 163
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        },
+        "in-content": {
+          "counts": {
+            "renames": 0,
+            "removed": 12,
+            "added": 66,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 5,
+                "added": 18
+              },
+              "id": {
+                "renames": 0,
+                "removed": 4,
+                "added": 27
+              },
+              "property": {
+                "renames": 0,
+                "removed": 3,
+                "added": 21
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        },
+        "devtools": {
+          "counts": {
+            "renames": 2,
+            "removed": 59,
+            "added": 71,
+            "byKind": {
+              "class": {
+                "renames": 0,
+                "removed": 21,
+                "added": 23
+              },
+              "id": {
+                "renames": 0,
+                "removed": 1,
+                "added": 6
+              },
+              "property": {
+                "renames": 2,
+                "removed": 37,
+                "added": 42
+              }
+            }
+          },
+          "renames": [],
+          "removed": [],
+          "added": []
+        }
+      }
+    }
+  ]
+}

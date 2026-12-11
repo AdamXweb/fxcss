@@ -8,6 +8,7 @@ const data = JSON.parse(
 );
 const sitemapRoutes = [
   '/',
+  '/cssupdate',
   '/docs',
   '/docs/screenshot-evidence',
   '/open',
@@ -245,6 +246,14 @@ assert.equal(searchResponse.headers.get('cache-control'), 'public, max-age=31536
 assert.deepEqual(await searchResponse.json(), data.pages.map(({ slug, title, description, chapter, group, search }) =>
   ({ slug, title, description, chapter, group, search }),
 ));
+const updatesSummary = JSON.parse(await fs.readFile(new URL('../content/firefox-updates.json', import.meta.url)));
+assert.ok(updatesSummary.dataUrl, 'firefox updates dataUrl');
+const updatesResponse = await fetch(new URL(updatesSummary.dataUrl, base));
+assert.equal(updatesResponse.status, 200, 'firefox updates data asset');
+assertSecurityHeaders(updatesResponse, 'firefox updates data asset');
+assert.equal(updatesResponse.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+const updatesFull = await updatesResponse.json();
+assert.equal(updatesFull.releases.length, updatesSummary.releases.length, 'firefox updates release count');
 // The docs search is named by a visible label and reports results in a status
 // region that is always present.
 const docsPage = await (await fetch(new URL('/docs', base))).text();

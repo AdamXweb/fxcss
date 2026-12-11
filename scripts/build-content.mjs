@@ -259,6 +259,7 @@ await fs.writeFile(
 // The site is static files, so the sitemap is one too. It follows the pages.
 const sitemapEntries = [
   '/',
+  '/cssupdate',
   '/docs',
   '/docs/screenshot-evidence',
   '/open',

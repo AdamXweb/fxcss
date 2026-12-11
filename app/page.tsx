@@ -17,6 +17,7 @@ import {
 import { SiteHeader, Footer } from './components/site-chrome';
 import { CopyCommand } from './components/copy-command';
 import { ComparisonDemo } from './components/comparison';
+import { FirefoxUpdatesTeaser } from './components/firefox-updates-teaser';
 import content from '../content/docs.json';
 const INSTALL = SETUP_COMMAND;
 // The release the documentation was generated from. The Refresh docs workflow
@@ -154,6 +155,7 @@ export default function Home() {
         <section className="showcase-demo content-width" id="demo">
           <ComparisonDemo />
         </section>
+        <FirefoxUpdatesTeaser />
         <section className="install-band content-width">
           <div>
             <span className="eyebrow">READY WHEN YOU ARE</span>

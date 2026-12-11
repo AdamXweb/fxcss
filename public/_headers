@@ -35,6 +35,9 @@
 /search/*
   Cache-Control: public, max-age=31536000, immutable
 
+/firefox-updates/*
+  Cache-Control: public, max-age=31536000, immutable
+
 # Unversioned media gets only a short browser cache.
 /assets/*
   Cache-Control: public, max-age=3600

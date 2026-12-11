@@ -13,6 +13,7 @@
     "lint": "oxlint app components hooks lib scripts tests next.config.ts vite.config.ts playwright.config.ts",
     "format": "oxfmt",
     "content": "node scripts/build-content.mjs",
+    "firefox-updates": "python3 scripts/build-firefox-updates.py",
     "predev": "npm run content",
     "prebuild": "npm run content",
     "typecheck": "tsc --noEmit",
