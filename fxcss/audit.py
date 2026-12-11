@@ -31,13 +31,13 @@ from pathlib import Path
 from .style import plural as _pl
 COMMENT = re.compile(r"/\*.*?(?:\*/|\Z)", re.S)
 NON_NEWLINE = re.compile(r"[^\n]+")
-_D_STR = r'"[^"\\\n]*(?:\\.[^"\\\n]*)*(?:"|(?=\n)|\\?\Z)'
-_S_STR = r"'[^'\\\n]*(?:\\.[^'\\\n]*)*(?:'|(?=\n)|\\?\Z)"
+_D_STR = r'"[^"\\\n]*(?:\\(?:\r\n|.|\n)[^"\\\n]*)*(?:"|(?=\r?\n)|\\?\Z)'
+_S_STR = r"'[^'\\\n]*(?:\\(?:\r\n|.|\n)[^'\\\n]*)*(?:'|(?=\r?\n)|\\?\Z)"
 URLS = re.compile(r'(?i:url)\((?:\s*(?:' + _D_STR + '|' + _S_STR + r')\s*|[^()"\']*)\)')
 STRINGS = re.compile(_D_STR + "|" + _S_STR, re.S)
 _CLEAN_LINE = re.compile(
     r'((?i:url)\((?:\s*(?:' + _D_STR + '|' + _S_STR + r')\s*|[^()"\']*)\))|'
-    + _D_STR + '|' + _S_STR + r'|\\.',
+    + _D_STR + '|' + _S_STR + r'|\\[^\n]',
 )
 TOKEN = re.compile(r"(?<![\w-])([#.])([A-Za-z_][\w-]*)")
 HEXCOLOR = re.compile(r"^[0-9a-fA-F]+$")
@@ -116,20 +116,23 @@ def _reaches_devtools(functions):
 
 
 def _clean_line_match(match):
+    text = match.group(0)
+    span = "\n " * text.count("\n")
     if match.group(1):
-        return "url()"
-    if match.group(0).startswith("\\"):
-        return match.group(0)
-    return "''"
+        return "url()" + span
+    if text.startswith("\\"):
+        return text
+    return "''" + span
 
 
 def _scoped_lines(blanked):
     """Yield (index, line, cleaned, scopes) for each line of a stylesheet.
 
     `blanked` has its comments blanked already. `cleaned` is the line with
-    strings and url() bodies neutralised, safe for counting braces and
-    finding selectors; `scopes` holds the function lists of the
-    @-moz-document blocks open on that line, outermost first.
+    strings (including backslash-newline continuations) and url() bodies
+    neutralised, safe for counting braces and finding selectors; `scopes`
+    holds the function lists of the @-moz-document blocks open on that line,
+    outermost first.
     """
     # Brace depth and the @-moz-document blocks open at each depth. Counted
     # on `cleaned`, so a brace inside a string or url() cannot shift it.
@@ -137,8 +140,9 @@ def _scoped_lines(blanked):
     scope_stack = []
     prelude = None
 
-    for index, scanned in enumerate(blanked.splitlines()):
-        cleaned = _CLEAN_LINE.sub(_clean_line_match, scanned)
+    raw_lines = blanked.splitlines()
+    cleaned_lines = _CLEAN_LINE.sub(_clean_line_match, blanked).splitlines()
+    for index, (scanned, cleaned) in enumerate(zip(raw_lines, cleaned_lines)):
 
         # Read the condition off `scanned`, where url() bodies survive.
         # It may run past the end of the line -- a long list of url()s is
@@ -865,8 +869,9 @@ def changelog(before, after, theme_tokens=None):
 # --- unused code -----------------------------------------------------------
 
 IMPORT_RE = re.compile(r"""@import\s+(?:url\(\s*)?["']?([^"')]+)["']?\s*\)?\s*;""")
-PROP_DEF = re.compile(r"(--[\w-]+)\s*:")
-PROP_USE = re.compile(r"var\(\s*(--[\w-]+)")
+_PROP_NAME = r"--(?:[\w-]|\\[^\n])+"
+PROP_DEF = re.compile(r"(" + _PROP_NAME + r")\s*:")
+_VAR_SCAN = re.compile(r"(?<![\w-])(?i:var)\(|(" + _PROP_NAME + r")|[(),{}]")
 
 # Entry points Firefox loads by name. Anything not reachable from one of these
 # is only reachable if something imports it.
@@ -894,6 +899,111 @@ def import_graph(theme: Path):
     return {inventory._locate(chrome, key).resolve() for key in found["sheets"]}
 
 
+def _has_keep_comment(raw_line):
+    """True when `raw_line` carries `fxcss-keep` inside a CSS comment."""
+    return "fxcss-keep" in raw_line and any(
+        "fxcss-keep" in m.group(0) for m in COMMENT.finditer(raw_line))
+
+
+def _scan_var_uses(cleaned, stack, path, number, use_meta, closed_records):
+    """Yield property names for each var() on `cleaned`, updating `use_meta`.
+
+    `stack` persists across lines of a stylesheet so multi-line var() calls
+    keep their nesting. Each frame is either None (any non-var parenthesis) or
+    [primary_name_or_None, in_fallback, guard_node, occurrence_record, child_guard].
+    `guard_node` is an immutable linked pair (outer_primary, parent_node) or
+    None, giving O(1) space per nested var(). Each `occurrence_record` is
+    [path, line_number, guard_node, has_fallback, kept_here].
+    """
+    current_guard = None
+    for frame in reversed(stack):
+        if frame is not None:
+            current_guard = frame[4] if frame[1] else frame[2]
+            break
+
+    for match in _VAR_SCAN.finditer(cleaned):
+        name = match.group(1)
+        if name is not None:
+            if stack and stack[-1] is not None and stack[-1][0] is None and not stack[-1][1]:
+                frame = stack[-1]
+                frame[0] = name
+                record = [path, number, frame[2], False, False]
+                frame[3] = record
+                use_meta.setdefault(name, []).append(record)
+                yield name, record
+            continue
+        token = match.group(0)
+        if token == "(":
+            stack.append(None)
+        elif token == ")":
+            if stack:
+                popped = stack.pop()
+                if popped is not None and popped[3] is not None:
+                    closed_records.append(popped[3])
+                current_guard = None
+                for frame in reversed(stack):
+                    if frame is not None:
+                        current_guard = frame[4] if frame[1] else frame[2]
+                        break
+        elif token == ",":
+            if stack and stack[-1] is not None:
+                frame = stack[-1]
+                if not frame[1]:
+                    frame[1] = True
+                    if frame[3] is not None:
+                        frame[3][3] = True
+                    frame[4] = (frame[0], frame[2]) if frame[0] else frame[2]
+                    current_guard = frame[4]
+        elif token in ("{", "}"):
+            stack.clear()
+            current_guard = None
+        else:
+            stack.append([None, False, current_guard, None, current_guard])
+
+
+def _scan_custom_properties(paths):
+    """Collect custom property definitions, uses, fallback metadata, pragmas, and DevTools scope."""
+    defined, used, use_meta, kept, devtools = {}, {}, {}, set(), set()
+    for path in paths:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        blanked = _blank_comments(text)
+        raw_lines = text.splitlines()
+        last_scopes = None
+        in_devtools = False
+        var_stack = []
+        for index, line, cleaned, scopes in _scoped_lines(blanked):
+            if scopes != last_scopes:
+                in_devtools = bool(scopes) and all(
+                    _reaches_devtools(functions) for functions in scopes)
+                last_scopes = list(scopes)
+            has_dash = "--" in cleaned
+            if not has_dash and not var_stack and "var(" not in cleaned.lower():
+                continue
+            number = index + 1
+            names = PROP_DEF.findall(cleaned) if has_dash else []
+            for name in names:
+                defined.setdefault(name, []).append((path, number))
+            closed_records = []
+            uses = list(_scan_var_uses(cleaned, var_stack, path, number, use_meta, closed_records))
+            for name, _ in uses:
+                used.setdefault(name, []).append((path, number))
+            if _has_keep_comment(raw_lines[index]):
+                if names:
+                    # On a declaration line, /* fxcss-keep */ exempts the
+                    # declared override, not an accidental undefined read in
+                    # its value.
+                    kept.update(names)
+                else:
+                    for _, record in uses:
+                        record[4] = True
+                    for record in closed_records:
+                        record[4] = True
+            if in_devtools:
+                devtools.update(names)
+                devtools.update(name for name, _ in uses)
+    return defined, used, kept, devtools, use_meta
+
+
 def custom_properties(paths):
     """Where each custom property is defined and where it is used.
 
@@ -906,32 +1016,7 @@ def custom_properties(paths):
     documents (_reaches_devtools): the only names DevTools' own stylesheets
     can count as reading or providing.
     """
-    defined, used, kept, devtools = {}, {}, set(), set()
-    for path in paths:
-        text = path.read_text(encoding="utf-8", errors="replace")
-        blanked = _blank_comments(text)
-        raw_lines = text.splitlines()
-        last_scopes = None
-        in_devtools = False
-        for index, line, _, scopes in _scoped_lines(blanked):
-            if scopes != last_scopes:
-                in_devtools = bool(scopes) and all(
-                    _reaches_devtools(functions) for functions in scopes)
-                last_scopes = list(scopes)
-            if "--" not in line:
-                continue
-            number = index + 1
-            names = PROP_DEF.findall(line)
-            for name in names:
-                defined.setdefault(name, []).append((path, number))
-            if names and "fxcss-keep" in raw_lines[index]:
-                kept.update(names)
-            uses = PROP_USE.findall(line)
-            for name in uses:
-                used.setdefault(name, []).append((path, number))
-            if in_devtools:
-                devtools.update(names, uses)
-    return defined, used, kept, devtools
+    return _scan_custom_properties(paths)[:4]
 
 
 PROBE_PROPERTIES = """
@@ -982,7 +1067,8 @@ def collect_unused(theme: Path, _inventory=None):
         else:
             orphans.append(sheet)
 
-    defined, used, kept, devtools = custom_properties(sorted(reachable))
+    defined, used, kept, devtools, use_meta = _scan_custom_properties(
+        sorted(reachable))
     return {
         "theme": theme,
         "reachable": len(reachable),
@@ -990,6 +1076,7 @@ def collect_unused(theme: Path, _inventory=None):
         "optional": [p.relative_to(theme) for p in optional],
         "defined": defined,
         "used": used,
+        "use_meta": use_meta,
         "kept": kept,
         "devtools": devtools,
         # What the inventory could and could not settle: an unresolved
@@ -1044,19 +1131,25 @@ def classify_unused(static, firefox_knows, pack=None):
     # macOS, /var is /private/var), and keep external sources addressable.
     theme = static["theme"].resolve()
     defined, used = static["defined"], static["used"]
+    use_meta = static.get("use_meta") or {}
     kept = static.get("kept", set())
     scoped = static.get("devtools", set())
     defined_only = set(defined) - set(used)
 
     known = set(firefox_knows)
+    guard_providers = set(firefox_knows) | set(defined)
     devtools_only = set()
     if pack:
         consumed = set(pack["consumed"])
-        known |= pack["declared"] | consumed
+        declared = set(pack["declared"])
+        known |= declared | consumed
+        guard_providers |= declared
         devtools_reads = set(pack.get("devtools_consumed", ()))
-        devtools_knows = pack.get("devtools_declared", set()) | devtools_reads
+        devtools_declared = set(pack.get("devtools_declared", ()))
+        devtools_knows = devtools_declared | devtools_reads
         consumed |= devtools_reads & scoped
         known |= devtools_knows & scoped
+        guard_providers |= devtools_declared & scoped
         devtools_only = devtools_knows - known
         overrides = sorted(defined_only & consumed)
         stale = sorted(name for name in (defined_only & known) - consumed
@@ -1065,8 +1158,60 @@ def classify_unused(static, firefox_knows, pack=None):
         overrides = sorted(defined_only & known)
         stale = []
 
-    missing = [name for name in sorted(set(used) - set(defined))
-               if name not in known]
+    guard_memo = {None: False}
+
+    def _guard_is_provided(node):
+        if node in guard_memo:
+            return guard_memo[node]
+        chain = []
+        cur = node
+        found = False
+        while cur is not None:
+            if cur in guard_memo:
+                found = guard_memo[cur]
+                break
+            primary, parent = cur
+            if primary in guard_providers:
+                found = True
+                break
+            chain.append(cur)
+            cur = parent
+        for item in chain:
+            guard_memo[item] = found
+        return found
+
+    unguarded_missing = {}
+    unguarded_has_fallback = {}
+    kept_reads = set()
+    for name in sorted(set(used) - set(defined)):
+        if name in known:
+            continue
+        places = used[name]
+        meta_list = use_meta.get(name)
+        if meta_list is not None and len(meta_list) == len(places):
+            remaining = []
+            all_have_fallback = True
+            for record in meta_list:
+                rec_path, rec_line, guard_node, has_fallback, kept_here = record
+                if kept_here:
+                    kept_reads.add(name)
+                    continue
+                # A var() used solely as a fallback behind a primary custom
+                # property that Firefox declares or the theme defines (e.g.
+                # var(--new-name, var(--old-name))) is intentional
+                # compatibility code, not an undefined read. Names Firefox only
+                # consumes (hooks it never sets) do not count as providers.
+                if _guard_is_provided(guard_node):
+                    continue
+                remaining.append((rec_path, rec_line))
+                if not has_fallback:
+                    all_have_fallback = False
+        else:
+            remaining = list(places)
+            all_have_fallback = False
+        if remaining:
+            unguarded_missing[name] = remaining
+            unguarded_has_fallback[name] = all_have_fallback
     dead = [name for name in sorted(defined_only)
             if name not in known and name not in kept
             and name not in devtools_only]
@@ -1102,9 +1247,10 @@ def classify_unused(static, firefox_knows, pack=None):
         devtools_properties.append(item)
 
     missing_properties = []
-    for name in missing:
-        item = _suggest(_where(name, used), provided=True)
-        item["uses"] = len(used[name])
+    for name, places in unguarded_missing.items():
+        item = _suggest(_where(name, unguarded_missing), provided=True)
+        item["uses"] = len(places)
+        item["has_fallback"] = unguarded_has_fallback[name]
         item["devtools"] = name in devtools_only
         missing_properties.append(item)
 
@@ -1114,7 +1260,7 @@ def classify_unused(static, firefox_knows, pack=None):
         "optional": static["optional"],
         "analysis": static.get("analysis") or {"complete": True, "reasons": []},
         "overrides": len(overrides),
-        "kept": sorted(kept & (defined_only | devtools_only)),
+        "kept": sorted((kept & (defined_only | devtools_only)) | kept_reads),
         "packed": pack is not None,
         "stale_overrides": [_where(name) for name in stale],
         "devtools_only": devtools_properties,

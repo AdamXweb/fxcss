@@ -313,7 +313,7 @@ def next_steps(written, skipped, variant_slugs, watch, showcase, previews=False)
         "  - A first-time contributor's run waits for your 'Approve and run",
         "    workflows' click. That is GitHub policy, not a misconfiguration.",
         "  - Images are published to an orphan ci-previews branch and cleaned up",
-        "    when each pull request closes.",
+        "    when pull requests merge (and weekly for PRs closed without merging).",
         "  - What the preview captures and shows (optional stylesheets, views and",
         "    the smallest change worth picturing) is set at the top of",
         "    pr-preview.yml; edit it there or rerun init with --force.",
