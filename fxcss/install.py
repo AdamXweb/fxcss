@@ -656,7 +656,7 @@ def _copy_sheet_dependencies(sheet, dest, chrome, source_root, budget):
     return notes
 
 
-def _reachable_variant_slots(chrome_dir):
+def _reachable_variant_slots(chrome_dir, missing_only=False):
     """Map lowercase stylesheet filename -> {dest_path: set_of_entry_scopes}.
 
     Walks only stylesheets reachable from userChrome.css and userContent.css
@@ -664,6 +664,11 @@ def _reachable_variant_slots(chrome_dir):
     Records every in-tree destination so themes whose chrome and content entry
     points import different relative slots for the same option have all of
     them populated.
+
+    When `missing_only` is True, imports whose target already exists on disk
+    are skipped so an existing theme sheet (e.g. ``chrome/parts/tabs.css``) is
+    never mistaken for an empty on/off option slot when another option happens
+    to share its filename.
     """
     from . import inventory
     chrome_dir = Path(chrome_dir)
@@ -688,6 +693,8 @@ def _reachable_variant_slots(chrome_dir):
             except (OSError, RuntimeError, ValueError):
                 continue
             slot_path = chrome_dir / dest_rel
+            if missing_only and slot_path.exists():
+                continue
             slots.setdefault(name, {}).setdefault(slot_path, set()).update(scopes)
     return slots
 
@@ -695,7 +702,6 @@ def _reachable_variant_slots(chrome_dir):
 def _variant_destinations(chrome_dir):
     """Map lowercase stylesheet filename -> first in-tree @import destination."""
     chrome_dir = Path(chrome_dir)
-    root = chrome_dir.resolve()
     if (chrome_dir / "userChrome.css").is_file() or (chrome_dir / "userContent.css").is_file():
         slots = _reachable_variant_slots(chrome_dir)
         found = {}
@@ -704,6 +710,7 @@ def _variant_destinations(chrome_dir):
             ordered = sorted(dests.items(), key=lambda item: ("chrome" not in item[1], str(item[0])))
             found[name] = ordered[0][0]
         return found
+    root = chrome_dir.resolve()
     found = {}
     for css in sorted(chrome_dir.rglob("*.css")):
         text = css.read_text(encoding="utf-8", errors="replace")
@@ -1051,14 +1058,10 @@ def _prepare_chrome(theme_root, chrome, sheets, notes=None, repo_root=None):
     # keeps the import resolving (same courtesy core.build_profile extends).
     placeholder = chrome / "customChrome.css"
     entry = chrome / "userChrome.css"
+    content_entry = chrome / "userContent.css"
     if not placeholder.exists() and entry.is_file() and "customChrome.css" in \
             entry.read_text(encoding="utf-8", errors="replace"):
         placeholder.write_text(PLACEHOLDER_TEXT, encoding="utf-8")
-    if sheets and not entry.exists():
-        # A userContent.css-only theme has nothing to layer optional sheets
-        # onto; an empty entry gives the wrapper below something to import.
-        entry.write_text("/* entry created by fxcss for optional sheets */\n",
-                         encoding="utf-8")
     installed_sheets, extra_imports = [], []
     budget = {"files": MAX_SHEET_DEPENDENCIES,
               "bytes": MAX_SHEET_DEPENDENCY_BYTES, "written": set()}
@@ -1081,13 +1084,10 @@ def _prepare_chrome(theme_root, chrome, sheets, notes=None, repo_root=None):
             sheet_dests = [dest]
         else:
             if variant_slots is None:
-                variant_slots = _reachable_variant_slots(chrome)
+                variant_slots = _reachable_variant_slots(chrome, missing_only=True)
             slot_map = variant_slots.get(sheet.name.lower())
             if slot_map:
                 sheet_dests = list(slot_map.keys())
-                covered_scopes = set().union(*slot_map.values())
-                if "chrome" not in covered_scopes:
-                    extra_imports.append(quote(sheet_dests[0].relative_to(chrome).as_posix()))
             else:
                 if len(sheets) > 1:
                     # Independent option trees retain ../ dependencies without
@@ -1126,7 +1126,12 @@ def _prepare_chrome(theme_root, chrome, sheets, notes=None, repo_root=None):
             sheet, dest, chrome, source_root, budget)
         if notes is not None:
             notes.extend(found)
-    layer_stylesheets(chrome / "userChrome.css", extra_imports)
+    if extra_imports:
+        target = entry if entry.exists() else (content_entry if content_entry.exists() else entry)
+        if not target.exists():
+            target.write_text("/* entry created by fxcss for optional sheets */\n",
+                              encoding="utf-8")
+        layer_stylesheets(target, extra_imports)
     return installed_sheets
 
 

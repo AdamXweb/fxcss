@@ -919,39 +919,47 @@ def sheet_continuity(wanted, variants, options=None):
     return {"kept": kept, "missing": missing}
 
 
-def apply_variants(profile: Path, chosen):
-    """Apply optional stylesheets to a throwaway profile by import.
+def apply_variants(profile: Path, chosen, theme_root=None):
+    """Apply optional stylesheets to a throwaway profile.
 
-    Themes like WhiteSur already @import ``custom/<name>.css`` from both
-    ``userChrome.css`` (via ``theme.css``) and ``userContent.css`` so the
-    chosen sheet lands at the exact cascade position the theme expects --
-    before post-palette rules such as inactive-window or contrast overrides.
-    Honour reachable native import slots first by writing an import-only stub
-    at each matching slot path, so both chrome and content documents pick it up
-    in the same order as ``fxcss install`` while relative url()s inside the
-    sheet keep resolving from its original location.
-
-    Collision and overwrite checks match ``install._prepare_chrome`` so
-    previews never silently diverge from an install. Sheets with no reachable
-    chrome slot fall back to an import-only wrapper around ``userChrome.css``
-    (or ``userContent.css`` for content-only themes).
+    Matches ``install._prepare_chrome``'s placement and collision rules:
+    - Sheets already inside the theme's ``chrome/`` are layered onto the entry
+      sheet rather than routed through native slots.
+    - External sheets matching a missing reachable ``@import`` slot in
+      ``userChrome.css`` or ``userContent.css`` populate every matching slot
+      (copied with local dependencies for content-reachable slots so Firefox's
+      content-process sandbox applies them to web pages as well as ``about:``
+      pages, and via an import-only stub for chrome-only slots).
+    - Sheets with no reachable native slot fall back to an import-only wrapper
+      around ``userChrome.css`` (or ``userContent.css`` for content-only
+      themes).
     """
     chrome = Path(profile) / "chrome"
     user_chrome = chrome / "userChrome.css"
     user_content = chrome / "userContent.css"
     if (not user_chrome.exists() and not user_content.exists()) or not chosen:
         return []
+    import shutil
     from .core import layer_stylesheets
-    from .install import _reachable_variant_slots
+    from .install import (
+        MAX_SHEET_DEPENDENCIES, MAX_SHEET_DEPENDENCY_BYTES,
+        _copy_sheet_dependencies, _inside, _reachable_variant_slots,
+        _sheet_source_root,
+    )
 
     sheets = list(dict.fromkeys(Path(sheet) for sheet in chosen))
-    variant_slots = _reachable_variant_slots(chrome)
+    source_chrome = (Path(theme_root) / "chrome").resolve() if theme_root is not None else None
+    variant_slots = _reachable_variant_slots(chrome, missing_only=True)
 
-    # Validate slot collisions and overwrites up front before modifying files.
+    # Validate slot collisions up front before modifying files.
     claimed = {}
     planned = []
     for sheet in sheets:
-        slot_map = variant_slots.get(sheet.name.lower())
+        resolved_sheet = sheet.resolve()
+        if source_chrome is not None and _inside(resolved_sheet, source_chrome):
+            slot_map = None
+        else:
+            slot_map = variant_slots.get(sheet.name.lower())
         if slot_map:
             for dest in slot_map:
                 if dest in claimed:
@@ -959,34 +967,36 @@ def apply_variants(profile: Path, chosen):
                         f"selected optional sheets share the native import slot "
                         f"chrome/{dest.relative_to(chrome).as_posix()}; choose one"
                     )
-                if dest.exists() and (not dest.is_file() or dest.read_bytes() != sheet.read_bytes()):
-                    raise RuntimeError(
-                        f"optional sheet {sheet.name} would overwrite a different file at "
-                        f"chrome/{dest.relative_to(chrome).as_posix()}"
-                    )
                 claimed[dest] = sheet
         planned.append((sheet, slot_map))
 
+    budget = {"files": MAX_SHEET_DEPENDENCIES,
+              "bytes": MAX_SHEET_DEPENDENCY_BYTES, "written": set()}
     extra_uris = []
     for sheet, slot_map in planned:
         uri = sheet.resolve().as_uri()
         if slot_map:
-            for dest in slot_map:
-                if not dest.exists():
-                    try:
-                        dest.parent.mkdir(parents=True, exist_ok=True)
-                    except (FileExistsError, NotADirectoryError) as exc:
-                        raise RuntimeError(
-                            f"optional sheet {sheet.name} cannot be placed at "
-                            f"chrome/{dest.relative_to(chrome).as_posix()}: {exc}"
-                        ) from exc
+            for dest, scopes in slot_map.items():
+                try:
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                except (FileExistsError, NotADirectoryError) as exc:
+                    raise RuntimeError(
+                        f"optional sheet {sheet.name} cannot be placed at "
+                        f"chrome/{dest.relative_to(chrome).as_posix()}: {exc}"
+                    ) from exc
+                if "content" in scopes:
+                    # Copy content-reachable slots into profile/chrome/ because
+                    # Firefox's content-process sandbox blocks file:// @imports
+                    # outside the profile on http(s):// pages.
+                    shutil.copy2(sheet, dest)
+                    budget["written"].add(dest)
+                    src_root = _sheet_source_root(theme_root, sheet) if theme_root is not None else sheet.parent.resolve()
+                    _copy_sheet_dependencies(sheet, dest, chrome, src_root, budget)
+                else:
                     dest.write_text(
                         f'/* Layered by fxcss */\n@import "{uri}";\n',
                         encoding="utf-8",
                     )
-            covered = set().union(*slot_map.values())
-            if user_chrome.exists() and "chrome" not in covered:
-                extra_uris.append(uri)
         else:
             extra_uris.append(uri)
     if extra_uris:

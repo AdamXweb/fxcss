@@ -36,20 +36,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          rc=0
-          git ls-remote --exit-code --heads origin ci-previews >/dev/null 2>&1 || rc=$?
-          if [ "$rc" -eq 2 ]; then
-            echo "no ci-previews branch; nothing to clean"; exit 0
-          elif [ "$rc" -ne 0 ]; then
-            echo "failed to query origin/ci-previews (exit $rc)" >&2; exit "$rc"
-          fi
           git config user.name  'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           for attempt in 1 2 3 4; do
+            rc=0
+            git ls-remote --exit-code --heads origin refs/heads/ci-previews >/dev/null || rc=$?
+            if [ "$rc" -eq 2 ]; then
+              echo "no ci-previews branch; nothing to clean"; exit 0
+            elif [ "$rc" -ne 0 ]; then
+              if [ "$attempt" -eq 4 ]; then
+                echo "failed to query origin/ci-previews (exit $rc)" >&2; exit "$rc"
+              fi
+              sleep $((attempt * 2))
+              continue
+            fi
             # Fetch ci-previews BEFORE listing open PRs so any preview pushed
             # for a newly opened PR cannot appear in the tree while missing
             # from the open-PR snapshot.
-            git fetch origin ci-previews --depth=1
+            if ! git fetch origin ci-previews --depth=1; then
+              if [ "$attempt" -eq 4 ]; then exit 1; fi
+              sleep $((attempt * 2))
+              continue
+            fi
             git checkout -B ci-previews origin/ci-previews
             open_prs=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" --jq '.[].number')
             removed=()
@@ -62,6 +70,12 @@ jobs:
               case $'\n'"$open_prs"$'\n' in
                 *$'\n'"$num"$'\n'*) continue ;;
               esac
+              # Confirm each candidate PR is closed before deleting its images
+              # (guards against offset-pagination shifts on repos with >100 open PRs).
+              pr_state=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${num}" --jq '.state')
+              if [ "$pr_state" != "closed" ]; then
+                continue
+              fi
               git rm -r --quiet "$dir"
               removed+=("#${num}")
             done

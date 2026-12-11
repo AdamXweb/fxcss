@@ -893,12 +893,16 @@ def cmd_try(args):
             return _keep_download(workdir, keep)
 
         firefox = choose_firefox(args.firefox)
-        session = core.Session(theme_root, firefox, dark=args.dark,
-                               native_menus=args.native_menus,
-                               devtools=not args.no_devtools,
-                               theme_sheets=chosen,
-                               theme_prefs=install.chosen_prefs_text(
-                                   plan["repo_root"], pref_files))
+        try:
+            session = core.Session(theme_root, firefox, dark=args.dark,
+                                   native_menus=args.native_menus,
+                                   devtools=not args.no_devtools,
+                                   theme_sheets=chosen,
+                                   theme_prefs=install.chosen_prefs_text(
+                                       plan["repo_root"], pref_files))
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         if chosen:
             print(f"  layering on: {', '.join(c.stem for c in chosen)}")
 
@@ -2985,11 +2989,13 @@ def _audit_report(args):
         dead_vars = (unused["unused_properties"]
                      + unused.get("stale_overrides", [])
                      + unused.get("devtools_only", []))
-        # Only fail --strict-vars on undefined reads with no fallback value
-        # when omni.ja was scanned (a live-only probe cannot see off-screen
-        # properties, and var(--hook, 4px) is an intentional fallback idiom).
+        # Only fail --strict-vars on browser-chrome undefined reads with no
+        # fallback value when omni.ja was scanned (a live-only probe cannot see
+        # off-screen properties, var(--hook, 4px) is an intentional fallback
+        # idiom, and web-domain/content-only sheets read third-party page vars).
         missing_vars = ([item for item in unused.get("missing_properties", [])
-                         if not item.get("has_fallback", False)]
+                         if not item.get("has_fallback", False)
+                         and not item.get("other_doc_only", False)]
                         if unused.get("packed") else [])
         if dead_vars:
             print(f"  --strict-vars: failing because {len(dead_vars)} custom "
@@ -3008,11 +3014,12 @@ def _audit_report(args):
             print(f"  --strict-vars: failing because {_pl(len(missing_vars), 'custom property', 'custom properties')} "
                   f"{_agree(len(missing_vars), 'are', 'is')} used without a fallback and never set "
                   f"(mark deliberate ones /* fxcss-keep */)\n")
-            if args.no_unused:
-                for item in missing_vars:
-                    where = f"{item['file']}:{item['line']}" if item.get("file") else ""
-                    print(f"    {item['name']:<44} {where}".rstrip())
-                print()
+            # Always name the offending bare reads: the UNDEFINED block above
+            # mixes fallback hooks and truncates at 10 entries without --all.
+            for item in missing_vars:
+                where = f"{item['file']}:{item['line']}" if item.get("file") else ""
+                print(f"    {item['name']:<44} {where}".rstrip())
+            print()
             failing = 1
     return failing
 
@@ -3097,11 +3104,17 @@ def cmd_shot(args):
     if getattr(args, "only_live", False) and not urls:
         print("error: --only-live needs at least one --url", file=sys.stderr)
         return 2
+    plan = getattr(args, "_layout_plan", None)
+    repo_root = Path(plan["repo_root"]).resolve() if plan else theme
     variants = {}
     spec = getattr(args, "variants", None)
     if spec:
         try:
-            variants = core.parse_variant_spec(spec, core.find_variant_sheets(theme))
+            available = core.find_variant_sheets(theme)
+            if repo_root != theme:
+                for slug, sheet in core.find_variant_sheets(repo_root).items():
+                    available.setdefault(slug, sheet)
+            variants = core.parse_variant_spec(spec, available)
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
@@ -3123,8 +3136,6 @@ def cmd_shot(args):
     with_sheets = getattr(args, "with_sheets", None)
     if with_sheets:
         from . import fetch
-        plan = getattr(args, "_layout_plan", None)
-        repo_root = Path(plan["repo_root"]) if plan else theme
         chosen_sheets = _match_sheets(with_sheets, fetch.describe(repo_root, theme, plan))
         if chosen_sheets is None:
             return 2
@@ -3630,8 +3641,8 @@ def build_parser():
     a.add_argument("--strict", action="store_true",
                    help="exit non-zero if any selector needs attention (for CI)")
     a.add_argument("--strict-vars", action="store_true",
-                   help="exit non-zero if an override is dead or an unfallback'd "
-                        "custom property read is undefined (for CI)")
+                   help="exit non-zero if an override is dead or a browser-chrome "
+                        "custom property read without a fallback is undefined (for CI)")
     a.add_argument("--no-unused", action="store_true",
                    help="skip the unused/unreachable section")
     a.set_defaults(func=cmd_audit)
@@ -3797,7 +3808,8 @@ def _resolve_layouts(args):
         elif args.cmd == "audit" and args.patch:
             args.theme, args._layout_plan = layout.standard_root(args.theme, with_plan=True)
             layout.patch_source_paths(args._layout_plan, args.theme, [])
-        elif args.cmd == "shot" and getattr(args, "with_sheets", None):
+        elif args.cmd == "shot" and (getattr(args, "with_sheets", None)
+                                     or getattr(args, "variants", None)):
             args.theme, args._layout_plan = layout.standard_root(args.theme, with_plan=True)
         else:
             args.theme = layout.standard_root(args.theme)

@@ -1434,7 +1434,7 @@ live browser settles a doubtful case.
 fxcss audit
 fxcss audit --patch fix.diff     # write the confident fixes as a patch
 fxcss audit --strict             # exit non-zero if a selector needs attention
-fxcss audit --strict-vars        # …or if a custom property override is dead
+fxcss audit --strict-vars        # …or if a custom property override is dead or bare read is undefined
 ```
 
 **Upgrading a theme after Firefox moved on.** `inspect` answers the question one
@@ -1754,7 +1754,11 @@ on the command line.
 
 The comment wording comes from `pr-preview-publish.yml`, and the publisher
 always runs from the default branch, so merge the regenerated files there
-before expecting the new comment.
+before expecting the new comment. Repositories generated before fxcss 0.29
+also carry a `pull_request_target` copy of `pr-preview-cleanup.yml`, which
+GitHub blocks by default on public repositories; regenerating with `--force`
+(repeating any custom `--variants`, `--views`, `--min-changed-percent` or
+`--oldest-firefox` flags) switches cleanup to `push` + weekly `schedule`.
 
 ### Watching Firefox for breakage
 

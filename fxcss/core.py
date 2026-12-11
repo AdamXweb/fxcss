@@ -278,9 +278,6 @@ user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
 user_pref("app.update.auto", false);
 user_pref("app.update.enabled", false);
 user_pref("extensions.update.enabled", false);
-// Keep about:addons offline and deterministic (no remote recommendations).
-user_pref("extensions.htmlaboutaddons.recommendations.enabled", false);
-user_pref("extensions.getAddons.showPane", false);
 
 // Promos and rollout-gated features add toolbar items that come and go with
 // Mozilla's campaigns. Left enabled they can differ between two runs and show
@@ -657,7 +654,7 @@ class Session:
                           theme_prefs=theme_prefs)
             if self.theme_sheets:
                 from .fetch import apply_variants
-                apply_variants(self.profile, self.theme_sheets)
+                apply_variants(self.profile, self.theme_sheets, theme_root=self.repo)
         except BaseException:
             shutil.rmtree(self.workdir, ignore_errors=True)
             raise
@@ -2275,13 +2272,27 @@ const win = Services.wm.getMostRecentWindow("navigator:browser");
 (async () => {
   const sleep = ms => new Promise(resolve => win.setTimeout(resolve, ms));
   const sp = Services.scriptSecurityManager.getSystemPrincipal();
+  // Scope offline about:addons prefs strictly to this capture so global prefs
+  // like extensions.getAddons.showPane do not alter *-09-extensions-panel.
+  const prefs = [
+    "extensions.htmlaboutaddons.recommendations.enabled",
+    "extensions.getAddons.showPane",
+  ];
+  win._fxcssAddonsPrefs = prefs.map(name => ({
+    name,
+    had: Services.prefs.prefHasUserValue(name),
+    val: Services.prefs.prefHasUserValue(name) ? Services.prefs.getBoolPref(name) : null,
+  }));
+  for (const name of prefs) {
+    Services.prefs.setBoolPref(name, false);
+  }
   win._fxcssBeforeAddons = win.gBrowser.selectedTab;
   const tab = win.gBrowser.addTab("about:addons", {triggeringPrincipal: sp});
   win._fxcssAddonsTab = tab;
   win.gBrowser.selectedTab = tab;
   for (let i = 0; i < 100; i++) {
     const doc = tab.linkedBrowser.contentDocument;
-    if (doc && doc.readyState === "complete" && doc.querySelector("addon-list, recommended-addon-list, .addon-list-empty, message-bar, moz-page-nav")) {
+    if (doc && doc.readyState === "complete" && doc.querySelector("addon-list, recommended-addon-list, .addon-list-empty, message-bar")) {
       await sleep(1000);
       if (doc.activeElement && doc.activeElement !== doc.body) { doc.activeElement.blur(); }
       return done(true);
@@ -2300,6 +2311,16 @@ if (tab && !tab.closing && (tab === win._fxcssAddonsTab || tab.linkedBrowser.cur
   if (previous && !previous.closing) { win.gBrowser.selectedTab = previous; }
   win.gBrowser.removeTab(tab, {animate: false});
 }
+for (const entry of (win._fxcssAddonsPrefs || [])) {
+  try {
+    if (entry.had) {
+      Services.prefs.setBoolPref(entry.name, entry.val);
+    } else {
+      Services.prefs.clearUserPref(entry.name);
+    }
+  } catch (e) {}
+}
+delete win._fxcssAddonsPrefs;
 delete win._fxcssAddonsTab;
 delete win._fxcssBeforeAddons;
 return win.gBrowser.selectedTab === previous;
@@ -2589,6 +2610,7 @@ def _capture_surface_views(session, outdir, modes, coverage):
         session.set_dark(mode == "dark")
         time.sleep(2.0)
         if want_settings:
+            raised = False
             try:
                 if m.async_script(OPEN_SETTINGS) is True:
                     ref = _element_ref(m, "selected-browser")
@@ -2596,12 +2618,22 @@ def _capture_surface_views(session, outdir, modes, coverage):
                         _shot(m, outdir, f"{mode}-11-settings", element=ref)
                 else:
                     print("  note: Settings did not open; skipping that view", flush=True)
+            except BaseException:
+                raised = True
+                raise
             finally:
-                if not m.script(CLOSE_SETTINGS):
-                    print("  warning: could not return to the original tab after Settings; "
-                          "later views may show a different tab", flush=True)
-                time.sleep(0.8)
+                try:
+                    closed = m.script(CLOSE_SETTINGS)
+                except Exception:
+                    if not raised:
+                        raise
+                else:
+                    if not closed:
+                        print("  warning: could not return to the original tab after Settings; "
+                              "later views may show a different tab", flush=True)
+                    time.sleep(0.8)
         if want_addons:
+            raised = False
             try:
                 if m.async_script(OPEN_ADDONS) is True:
                     ref = _element_ref(m, "selected-browser")
@@ -2609,11 +2641,20 @@ def _capture_surface_views(session, outdir, modes, coverage):
                         _shot(m, outdir, f"{mode}-14-addons", element=ref)
                 else:
                     print("  note: Add-ons Manager did not open; skipping that view", flush=True)
+            except BaseException:
+                raised = True
+                raise
             finally:
-                if not m.script(CLOSE_ADDONS):
-                    print("  warning: could not return to the original tab after Add-ons; "
-                          "later views may show a different tab", flush=True)
-                time.sleep(0.8)
+                try:
+                    closed = m.script(CLOSE_ADDONS)
+                except Exception:
+                    if not raised:
+                        raise
+                else:
+                    if not closed:
+                        print("  warning: could not return to the original tab after Add-ons; "
+                              "later views may show a different tab", flush=True)
+                    time.sleep(0.8)
 
     screen_problem = None
     checked_screen = False
