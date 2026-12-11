@@ -39,12 +39,12 @@ STATE_CHROME_CSS = """
 /* The revamped sidebar hides #sidebar-header; its container stays visible. */
 #sidebar-box { border: 6px solid #ff2d55 !important; }
 #customization-container { border: 6px solid #ff2d55 !important; }
+#tabbrowser-tabs[orient="vertical"] { background-color: #34c759 !important; }
 @media (prefers-color-scheme: dark) {
   #sidebar-box { border-color: #30b0c7 !important; }
   #customization-container { border-color: #30b0c7 !important; }
   #tabbrowser-tabs[orient="vertical"] { background-color: #0a84ff !important; }
 }
-#tabbrowser-tabs[orient="vertical"] { background-color: #34c759 !important; }
 #home-button { background-color: #ff9500 !important; }
 .tabbrowser-tab[soundplaying]:not([muted]) .tab-content { background: #e6194b !important; }
 .tabbrowser-tab[muted] .tab-content { background: #4363d8 !important; }

@@ -125,6 +125,12 @@ def _clean_line_match(match):
     return "''" + span
 
 
+_KEEP_SCAN = re.compile(
+    r"(/\*.*?(?:\*/|\Z))|" + _D_STR + "|" + _S_STR,
+    re.S,
+)
+
+
 def _scoped_lines(blanked):
     """Yield (index, line, cleaned, scopes) for each line of a stylesheet.
 
@@ -140,8 +146,9 @@ def _scoped_lines(blanked):
     scope_stack = []
     prelude = None
 
-    raw_lines = blanked.splitlines()
-    cleaned_lines = _CLEAN_LINE.sub(_clean_line_match, blanked).splitlines()
+    normalized = blanked.replace("\r\n", "\n")
+    raw_lines = normalized.split("\n")
+    cleaned_lines = _CLEAN_LINE.sub(_clean_line_match, normalized).split("\n")
     for index, (scanned, cleaned) in enumerate(zip(raw_lines, cleaned_lines)):
 
         # Read the condition off `scanned`, where url() bodies survive.
@@ -176,8 +183,10 @@ def _looks_like_colour(kind, name):
 
 
 def _blank_comments(text):
-    return COMMENT.sub(
-        lambda m: NON_NEWLINE.sub(lambda s: " " * len(s.group(0)), m.group(0)),
+    """Blank CSS comments while skipping quoted strings (so `content: "/*"` is safe)."""
+    return _KEEP_SCAN.sub(
+        lambda m: (NON_NEWLINE.sub(lambda s: " " * len(s.group(0)), m.group(0))
+                   if m.group(1) else m.group(0)),
         text)
 
 
@@ -210,7 +219,7 @@ def extract_tokens(theme: Path, _inventory=None):
         # spans lines, and a selector named in prose is not a selector. Newlines
         # are preserved so reported line numbers still line up with the source.
         blanked = _blank_comments(raw)
-        source_lines = raw.splitlines()
+        source_lines = raw.replace("\r\n", "\n").split("\n")
         rel_str = str(path.relative_to(theme))
 
         # The @-moz-document blocks open on each line, so a rule scoped to a
@@ -870,7 +879,8 @@ def changelog(before, after, theme_tokens=None):
 
 IMPORT_RE = re.compile(r"""@import\s+(?:url\(\s*)?["']?([^"')]+)["']?\s*\)?\s*;""")
 _PROP_NAME = r"--(?:[\w-]|\\[^\n])+"
-PROP_DEF = re.compile(r"(" + _PROP_NAME + r")\s*:")
+PROP_DEF = re.compile(r"(?<![\w\\-])(" + _PROP_NAME + r")\s*:")
+PROP_AT = re.compile(r"@property\s+(" + _PROP_NAME + r")(?![\w\\-])", re.I)
 _VAR_SCAN = re.compile(r"(?<![\w-])(?i:var)\(|(" + _PROP_NAME + r")|[(),{}]")
 
 # Entry points Firefox loads by name. Anything not reachable from one of these
@@ -899,13 +909,39 @@ def import_graph(theme: Path):
     return {inventory._locate(chrome, key).resolve() for key in found["sheets"]}
 
 
-def _has_keep_comment(raw_line):
-    """True when `raw_line` carries `fxcss-keep` inside a CSS comment."""
-    return "fxcss-keep" in raw_line and any(
-        "fxcss-keep" in m.group(0) for m in COMMENT.finditer(raw_line))
+def _keep_lines(text):
+    """1-based line numbers carrying `fxcss-keep` inside a CSS comment.
+
+    Skips quoted strings (so `content: "/* fxcss-keep */"` is ignored) and
+    handles multi-line comments (`/* legacy:\\n fxcss-keep */`) by attributing
+    the pragma to the line(s) containing `fxcss-keep` and the closing line.
+    """
+    kept = set()
+    if "fxcss-keep" not in text:
+        return kept
+    normalized = text.replace("\r\n", "\n")
+    for match in _KEEP_SCAN.finditer(normalized):
+        comment = match.group(1)
+        if not comment or "fxcss-keep" not in comment:
+            continue
+        start_line = normalized.count("\n", 0, match.start()) + 1
+        for offset, part in enumerate(comment.split("\n")):
+            if "fxcss-keep" in part:
+                kept.add(start_line + offset)
+        kept.add(start_line + comment.count("\n"))
+    return kept
 
 
-def _scan_var_uses(cleaned, stack, path, number, use_meta, closed_records):
+def _norm_prop(name):
+    """Canonicalize CSS escapes in a custom property name (e.g. `--\\61` -> `--a`)."""
+    if "\\" not in name:
+        return name
+    from .inventory import css_unescape
+    return "--" + css_unescape(name[2:])
+
+
+def _scan_var_uses(cleaned, stack, path, number, use_meta, closed_records,
+                   in_devtools=False, in_other_doc=False):
     """Yield property names for each var() on `cleaned`, updating `use_meta`.
 
     `stack` persists across lines of a stylesheet so multi-line var() calls
@@ -913,7 +949,7 @@ def _scan_var_uses(cleaned, stack, path, number, use_meta, closed_records):
     [primary_name_or_None, in_fallback, guard_node, occurrence_record, child_guard].
     `guard_node` is an immutable linked pair (outer_primary, parent_node) or
     None, giving O(1) space per nested var(). Each `occurrence_record` is
-    [path, line_number, guard_node, has_fallback, kept_here].
+    [path, line_number, guard_node, has_fallback, kept_here, in_devtools, in_other_doc].
     """
     current_guard = None
     for frame in reversed(stack):
@@ -922,12 +958,13 @@ def _scan_var_uses(cleaned, stack, path, number, use_meta, closed_records):
             break
 
     for match in _VAR_SCAN.finditer(cleaned):
-        name = match.group(1)
-        if name is not None:
+        raw_name = match.group(1)
+        if raw_name is not None:
             if stack and stack[-1] is not None and stack[-1][0] is None and not stack[-1][1]:
+                name = _norm_prop(raw_name)
                 frame = stack[-1]
                 frame[0] = name
-                record = [path, number, frame[2], False, False]
+                record = [path, number, frame[2], False, False, in_devtools, in_other_doc]
                 frame[3] = record
                 use_meta.setdefault(name, []).append(record)
                 yield name, record
@@ -961,33 +998,45 @@ def _scan_var_uses(cleaned, stack, path, number, use_meta, closed_records):
             stack.append([None, False, current_guard, None, current_guard])
 
 
-def _scan_custom_properties(paths):
+def _scan_custom_properties(paths, content_only_paths=()):
     """Collect custom property definitions, uses, fallback metadata, pragmas, and DevTools scope."""
     defined, used, use_meta, kept, devtools = {}, {}, {}, set(), set()
+    content_only_set = {Path(p).resolve() for p in content_only_paths}
     for path in paths:
         text = path.read_text(encoding="utf-8", errors="replace")
         blanked = _blank_comments(text)
-        raw_lines = text.splitlines()
+        keep_lines = _keep_lines(text)
+        sheet_content_only = Path(path).resolve() in content_only_set
         last_scopes = None
         in_devtools = False
+        in_other_doc = sheet_content_only
         var_stack = []
         for index, line, cleaned, scopes in _scoped_lines(blanked):
             if scopes != last_scopes:
                 in_devtools = bool(scopes) and all(
                     _reaches_devtools(functions) for functions in scopes)
+                in_other_doc = sheet_content_only or (
+                    bool(scopes)
+                    and not in_devtools
+                    and not all(_scope_covers(functions) for functions in scopes)
+                )
                 last_scopes = list(scopes)
             has_dash = "--" in cleaned
             if not has_dash and not var_stack and "var(" not in cleaned.lower():
                 continue
             number = index + 1
-            names = PROP_DEF.findall(cleaned) if has_dash else []
+            names = ([_norm_prop(n) for n in PROP_DEF.findall(cleaned)]
+                     + [_norm_prop(n) for n in PROP_AT.findall(cleaned)]) if has_dash else []
             for name in names:
                 defined.setdefault(name, []).append((path, number))
             closed_records = []
-            uses = list(_scan_var_uses(cleaned, var_stack, path, number, use_meta, closed_records))
+            uses = list(_scan_var_uses(
+                cleaned, var_stack, path, number, use_meta, closed_records,
+                in_devtools=in_devtools, in_other_doc=in_other_doc,
+            ))
             for name, _ in uses:
                 used.setdefault(name, []).append((path, number))
-            if _has_keep_comment(raw_lines[index]):
+            if number in keep_lines:
                 if names:
                     # On a declaration line, /* fxcss-keep */ exempts the
                     # declared override, not an accidental undefined read in
@@ -1067,8 +1116,13 @@ def collect_unused(theme: Path, _inventory=None):
         else:
             orphans.append(sheet)
 
+    content_only_paths = {
+        (chrome / rel).resolve()
+        for rel, meta in found["sheets"].items()
+        if meta.get("scope") == ["content"]
+    }
     defined, used, kept, devtools, use_meta = _scan_custom_properties(
-        sorted(reachable))
+        sorted(reachable), content_only_paths=content_only_paths)
     return {
         "theme": theme,
         "reachable": len(reachable),
@@ -1137,19 +1191,20 @@ def classify_unused(static, firefox_knows, pack=None):
     defined_only = set(defined) - set(used)
 
     known = set(firefox_knows)
-    guard_providers = set(firefox_knows) | set(defined)
+    chrome_providers = set(firefox_knows) | set(defined)
+    devtools_providers = set(chrome_providers)
     devtools_only = set()
     if pack:
         consumed = set(pack["consumed"])
         declared = set(pack["declared"])
         known |= declared | consumed
-        guard_providers |= declared
+        chrome_providers |= declared
         devtools_reads = set(pack.get("devtools_consumed", ()))
         devtools_declared = set(pack.get("devtools_declared", ()))
         devtools_knows = devtools_declared | devtools_reads
         consumed |= devtools_reads & scoped
         known |= devtools_knows & scoped
-        guard_providers |= devtools_declared & scoped
+        devtools_providers = chrome_providers | devtools_declared
         devtools_only = devtools_knows - known
         overrides = sorted(defined_only & consumed)
         stale = sorted(name for name in (defined_only & known) - consumed
@@ -1158,30 +1213,40 @@ def classify_unused(static, firefox_knows, pack=None):
         overrides = sorted(defined_only & known)
         stale = []
 
-    guard_memo = {None: False}
+    # Key memoization by object identity (not tuple value) so deeply nested
+    # linked guard nodes never recurse in C tuple hashing (which can segfault
+    # Python 3.12 or go quadratic on Python <= 3.13).
+    guard_memo = {}
 
-    def _guard_is_provided(node):
-        if node in guard_memo:
-            return guard_memo[node]
+    def _guard_is_provided(node, is_devtools):
+        if node is None:
+            return False
+        key = (id(node), is_devtools)
+        if key in guard_memo:
+            return guard_memo[key]
+        providers = devtools_providers if is_devtools else chrome_providers
         chain = []
         cur = node
         found = False
         while cur is not None:
-            if cur in guard_memo:
-                found = guard_memo[cur]
+            cur_key = (id(cur), is_devtools)
+            if cur_key in guard_memo:
+                found = guard_memo[cur_key]
                 break
             primary, parent = cur
-            if primary in guard_providers:
+            if primary in providers:
                 found = True
                 break
-            chain.append(cur)
+            chain.append(cur_key)
             cur = parent
-        for item in chain:
-            guard_memo[item] = found
+        for item_key in chain:
+            guard_memo[item_key] = found
         return found
 
     unguarded_missing = {}
     unguarded_has_fallback = {}
+    unguarded_other_doc_only = {}
+    unguarded_first_bare = {}
     kept_reads = set()
     for name in sorted(set(used) - set(defined)):
         if name in known:
@@ -1190,9 +1255,13 @@ def classify_unused(static, firefox_knows, pack=None):
         meta_list = use_meta.get(name)
         if meta_list is not None and len(meta_list) == len(places):
             remaining = []
+            bare_places = []
             all_have_fallback = True
+            has_chrome_bare = False
             for record in meta_list:
-                rec_path, rec_line, guard_node, has_fallback, kept_here = record
+                rec_path, rec_line, guard_node, has_fallback, kept_here = record[:5]
+                rec_devtools = record[5] if len(record) > 5 else False
+                rec_other_doc = record[6] if len(record) > 6 else False
                 if kept_here:
                     kept_reads.add(name)
                     continue
@@ -1200,18 +1269,27 @@ def classify_unused(static, firefox_knows, pack=None):
                 # property that Firefox declares or the theme defines (e.g.
                 # var(--new-name, var(--old-name))) is intentional
                 # compatibility code, not an undefined read. Names Firefox only
-                # consumes (hooks it never sets) do not count as providers.
-                if _guard_is_provided(guard_node):
+                # consumes (hooks it never sets) do not count as providers, and
+                # DevTools-only declarations only guard DevTools-scoped reads.
+                if _guard_is_provided(guard_node, rec_devtools):
                     continue
                 remaining.append((rec_path, rec_line))
                 if not has_fallback:
                     all_have_fallback = False
+                    if not rec_other_doc:
+                        has_chrome_bare = True
+                        bare_places.append((rec_path, rec_line))
         else:
             remaining = list(places)
+            bare_places = list(places)
             all_have_fallback = False
+            has_chrome_bare = True
         if remaining:
             unguarded_missing[name] = remaining
             unguarded_has_fallback[name] = all_have_fallback
+            unguarded_other_doc_only[name] = not has_chrome_bare
+            if bare_places:
+                unguarded_first_bare[name] = bare_places
     dead = [name for name in sorted(defined_only)
             if name not in known and name not in kept
             and name not in devtools_only]
@@ -1248,9 +1326,14 @@ def classify_unused(static, firefox_knows, pack=None):
 
     missing_properties = []
     for name, places in unguarded_missing.items():
-        item = _suggest(_where(name, unguarded_missing), provided=True)
+        # Prefer the first bare (unfallback'd) browser-chrome occurrence as the
+        # primary location so --strict-vars diagnostics point directly at the
+        # failing line rather than an earlier fallback read.
+        loc_map = unguarded_first_bare if name in unguarded_first_bare else unguarded_missing
+        item = _suggest(_where(name, loc_map), provided=True)
         item["uses"] = len(places)
         item["has_fallback"] = unguarded_has_fallback[name]
+        item["other_doc_only"] = unguarded_other_doc_only[name]
         item["devtools"] = name in devtools_only
         missing_properties.append(item)
 
