@@ -397,7 +397,7 @@ class ApplyVariantsAndShotWithTests(unittest.TestCase):
                 code = cli.main(["shot", "--theme", str(theme), "--out", str(root / "out"),
                                  "--with", "theme-nord"])
             self.assertEqual(code, 0)
-            self.assertEqual(seen["kwargs"]["theme_sheets"], [nord.resolve()])
+            self.assertEqual([p.resolve() for p in seen["kwargs"]["theme_sheets"]], [nord.resolve()])
 
             # Verify --variants does not double-load a sheet already active via --with.
             out = root / "out2"
