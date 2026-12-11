@@ -22,6 +22,7 @@ This is the `website` branch of [AdamXweb/fxcss](https://github.com/AdamXweb/fxc
 | `just first-deploy` | Run `check`, `build`, `dry-run` and `deploy` in order. Verify the Cloudflare redirect settings before running it. |
 | `just content ../fxcss` | Refresh the documentation from a checkout of `main`. |
 | `just refresh` | Run the Refresh docs workflow on GitHub: regenerate from `main`, check, push here. |
+| `just firefox-updates` | Refresh `/cssupdate` from Mozilla’s official Firefox release archives. |
 | `just evidence ../fxcss` | Recapture the comparison screenshots with fxcss (opens Firefox windows). |
 | `just clean` | Remove build output and caches. |
 
@@ -81,7 +82,7 @@ just content ../fxcss
 
 That sets `FXCSS_SOURCE` for `scripts/build-content.mjs`, which also copies `docs/icon.png`. Website CI compares the recorded copy with `main` on every run and warns when it is behind. The website's getting-started overview remains deliberately short and links to the full generated guides.
 
-`app/components/` contains the shared navigation, documentation controls, comparison, and copy controls. `app/docs/[slug]/page.tsx` renders the generated pages. `public/_headers` gives every page and file its security headers, and the static catalogue its own policy. `public/_redirects` keeps old addresses working. `lib/share-card.ts` gives every page the share image, `public/assets/og-card.png`. There are no accounts, forms, remote fonts, or site databases.
+`app/components/` contains the shared navigation, documentation controls, comparison, and copy controls. `app/docs/[slug]/page.tsx` renders the generated pages. `app/cssupdate/page.tsx` renders `/cssupdate`, an interactive tracker of the browser UI classes, IDs, and CSS custom properties that change in each Firefox release (from current ESR through Stable and upcoming Beta) plus an in-browser CSS checker, generated from Mozilla’s `omni.ja` archives by `scripts/build-firefox-updates.py` into `content/firefox-updates.json` and `public/firefox-updates/data-*.json` and refreshed via `.github/workflows/refresh-firefox-updates.yml`. `public/_headers` gives every page and file its security headers, and the static catalogue its own policy. `public/_redirects` keeps old addresses working. `lib/share-card.ts` gives every page the share image, `public/assets/og-card.png`. There are no accounts, forms, remote fonts, or site databases.
 
 The transparent vector logo is `public/assets/fxcss-logo.svg`. `app/components/brand-mark.tsx` reuses its named `fxcss-flames` and `fxcss-braces` groups, so the downloadable artwork and the website share one source. `app/components/brand-link.tsx` starts one flame spin on pointer entry or keyboard focus and lets it finish even when the pointer or focus leaves. Re-entry during a spin does not restart it. CSS in `app/globals.css` keeps the cyan braces glowing through the spin, then fades the glow if the link is no longer hovered or focused; the braces and wordmark stay upright. The spin is disabled when reduced motion is requested. Serve the SVG from the same origin when reusing the interactive component; a regular `<img>` displays the static artwork.
 

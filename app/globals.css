@@ -2,6 +2,7 @@
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
 @import './easter-eggs.css';
+@import './firefox-updates.css';
 @custom-variant dark (&:is(.dark *));
 @theme inline {
   --color-background: var(--background);
@@ -76,6 +77,9 @@ a {
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
 pre:focus-visible,
 table:focus-visible {
   outline: 3px solid #8e75e9;
@@ -2216,6 +2220,22 @@ html {
     height: auto;
     min-height: 32px;
     white-space: normal;
+  }
+}
+@media (max-width: 440px) {
+  .site-header {
+    padding: 14px 16px;
+    gap: 8px;
+  }
+  .site-header .brand {
+    font-size: 23px;
+  }
+  .site-header nav {
+    gap: 12px;
+    font-size: 13px;
+  }
+  .site-header nav .nav-updates-prefix {
+    display: none;
   }
 }
 @media (max-width: 380px) {

@@ -73,8 +73,9 @@ export default function WebsiteData() {
           <h2 id="storage">How your data is stored</h2>
           <p>
             The website has no forms, accounts or database, so it stores nothing
-            you type. Searching the documentation happens in your browser, and
-            what you search for is not sent anywhere.
+            you type. Searching the documentation and checking your CSS on{' '}
+            <code>/cssupdate</code> both happen in your browser, and nothing you
+            search, paste or drop is sent anywhere.
           </p>
           <p>
             Simple Analytics keeps the visit counts in the European Union. They

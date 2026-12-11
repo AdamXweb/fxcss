@@ -16,14 +16,25 @@ export function Brand() {
     </BrandLink>
   );
 }
-export function SiteHeader({ docs = false }: { docs?: boolean }) {
+export function SiteHeader({
+  docs = false,
+  active,
+}: {
+  docs?: boolean;
+  active?: "docs" | "cssupdate";
+}) {
+  const isDocs = docs || active === "docs";
+  const isCssUpdates = active === "cssupdate";
   return (
-    <header className={`site-header ${docs ? "docs-header" : ""}`}>
+    <header className={`site-header ${isDocs ? "docs-header" : ""}`}>
       <RetroWindowChrome />
       <Brand />
       <nav aria-label="Main navigation">
-        <Link href="/docs" aria-current={docs ? "page" : undefined}>
+        <Link href="/docs" aria-current={isDocs ? "page" : undefined}>
           Documentation
+        </Link>
+        <Link href="/cssupdate" aria-current={isCssUpdates ? "page" : undefined}>
+          <span className="nav-updates-prefix">CSS </span>updates
         </Link>
         <Link href="/docs/installation" className="header-install">
           Install
@@ -56,6 +67,7 @@ export function Footer() {
           <nav aria-label="Product links">
             <h2>Product</h2>
             <Link href="/docs">Documentation</Link>
+            <Link href="/cssupdate">Firefox CSS updates</Link>
             <Link href="/docs/installation">Install</Link>
             <Link href="/docs/screenshot-evidence">Screenshot evidence</Link>
           </nav>

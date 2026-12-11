@@ -136,6 +136,10 @@ evidence main_checkout: _installed
     python3 scripts/capture-evidence.py "{{main_checkout}}"
     npm run content
 
+[doc("Refresh Firefox CSS updates from Mozilla's release archive")]
+firefox-updates:
+    python3 scripts/build-firefox-updates.py
+
 [doc("Remove build output and caches; keeps node_modules")]
 clean:
     rm -rf dist .next .vinext .wrangler next-env.d.ts tsconfig.tsbuildinfo work

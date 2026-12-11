@@ -266,5 +266,14 @@ for (const destination of ['windows', 'mac', 'linux']) {
       page,
       '.battle-intro .eyebrow, .battle-round-heading .eyebrow',
     );
+    await page.goto('/cssupdate');
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-retro',
+      destination,
+    );
+    await expectTextContrast(
+      page,
+      '.updates-hero .eyebrow, .updates-hero h1, .updates-hero h1 span, .updates-hero-lead, .updates-mode-hint, .updates-timeline-header p',
+    );
   });
 }
