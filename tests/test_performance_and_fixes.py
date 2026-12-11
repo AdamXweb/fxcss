@@ -990,7 +990,7 @@ class Phase3CapturePipelineTests(unittest.TestCase):
                                               for m in md for k in ("05-toolbar-hover", "06-search-engine",
                                                                     "07-search-menu", "08-app-menu",
                                                                     "09-extensions-panel", "10-account-panel",
-                                                                    "11-settings")
+                                                                    "11-settings", "14-addons")
                                               if core._want(c, f"{m}-{k}")
                                           ]), \
                         mock.patch.object(core, "_capture_unfocused_views",
@@ -1014,6 +1014,8 @@ class Phase3CapturePipelineTests(unittest.TestCase):
                 "extra-04-audio", "extra-05-muted", "extra-06-containers",
                 "extra-07-many-tabs", "extra-09-compact", "extra-10-sidebar-bookmarks",
                 "extra-11-sidebar-history", "extra-13-customize",
+                "extra-16-sidebar-bookmarks-dark", "extra-17-sidebar-history-dark",
+                "extra-18-customize-dark",
             ):
                 with self.subTest(view=view_name):
                     filtered_states = simulate(view_name)

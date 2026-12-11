@@ -979,7 +979,7 @@ operating systems separate. `--firefox beta` overrides the list for one run.
 | Setting or option | Behavior |
 | --- | --- |
 | `strict` / `--strict` | Fail on actionable selector findings; `--no-strict` makes them advisory. |
-| `strict_vars` / `--strict-vars` | Also fail on dead custom properties; deliberate `fxcss-keep` overrides remain exempt. |
+| `strict_vars` / `--strict-vars` | Also fail on dead custom property overrides and undefined reads without a fallback (when `omni.ja` is available); deliberate `/* fxcss-keep */` lines remain exempt. |
 | `max_changed_percent` / `--max-changed-percent` | Fail when any view exceeds this percentage, or a new view has no baseline. Set the saved value to `null` for advisory pixel differences. Missing baseline views always need attention. Standard views a newer fxcss captures that an older baseline lacks are listed as not compared, never failed; `--update-baseline` adds them. |
 | `min_changed_percent` / `--min-changed-percent` | List a view whose change is smaller than this percentage in the report without picturing it or counting it as changed. Must not exceed `max_changed_percent`. |
 | `views` / `--views` | Compare only views matching these patterns, such as `["light-*", "variant-*"]` or `--views 'light-*,variant-*'`. Every view is still captured and checked for coverage. A pattern that matches no view is a configuration error. |
@@ -1012,8 +1012,9 @@ audio tab indicators, container tabs, an overflowing tab strip, a private window
 compact density, the sidebar, right-to-left chrome, and customize mode. It also
 captures the surfaces no window view shows, in light and dark: hovered toolbar
 buttons, the search engine button and its menu, the app menu, extensions and
-account panels, Settings, the window without focus, and the address bar's
-results.
+account panels, Settings, the Add-ons Manager, the window without focus, and
+the address bar's results. Sidebars, Customize mode and vertical tabs are
+captured in both light and dark.
 
 Audio views set Firefox's playing and muted tab attributes directly. They test
 the appearance of those indicators without requiring a sound device or playing
@@ -1033,7 +1034,12 @@ other. This is the directory to publish from if you want plain screenshots —
 
 ```bash
 fxcss shot --out shots --variants all
+fxcss shot --out shots --with theme-nord --views 'light-*,dark-*'
 ```
+
+`--with` enables one or more optional stylesheets for the entire capture
+session, honouring reachable native `@import` slots for both `userChrome.css`
+and `userContent.css` in the same cascade order as `fxcss install`.
 
 `--variants` also captures one view per optional stylesheet the theme
 ships (`custom/`, `optional/`, `variants/`…), each loaded on its own and removed
@@ -1104,6 +1110,7 @@ restyled tab strip, say — leaves it alone:
 | `*-09-extensions-panel` | Panels | The extensions panel |
 | `*-10-account-panel` | Panels | The account panel |
 | `*-11-settings` | Settings | `about:preferences`, styled by `userContent.css` |
+| `*-14-addons` | Settings | `about:addons` (Add-ons Manager), styled by `userContent.css` |
 
 Panels are separate OS windows that Marionette cannot see, so these four are
 taken with a screen capture of the panel's area. That briefly brings the
@@ -1216,12 +1223,14 @@ fxcss compare --base shots/before --head shots/after --out diff/ \
 against capture names. The standard names are `light-` or `dark-` followed by
 `01-window`, `02-urlbar`, `03-findbar`, `04-dialog`, `05-toolbar-hover`,
 `06-search-engine`, `07-search-menu`, `08-app-menu`, `09-extensions-panel`,
-`10-account-panel`, `11-settings`, `12-unfocused` or `13-urlbar-results`;
-`extra-04-audio`,
+`10-account-panel`, `11-settings`, `12-unfocused`, `13-urlbar-results` or
+`14-addons`; `extra-04-audio`,
 `extra-05-muted`, `extra-06-containers`, `extra-07-many-tabs`,
 `extra-08-private`, `extra-09-compact`, `extra-10-sidebar-bookmarks`,
 `extra-11-sidebar-history`, `extra-12-rtl`, `extra-13-customize`,
-`extra-14-vertical-tabs` and `extra-15-toolbar`; and `variant-<name>` for each
+`extra-14-vertical-tabs`, `extra-15-toolbar`, `extra-16-sidebar-bookmarks-dark`,
+`extra-17-sidebar-history-dark`, `extra-18-customize-dark` and
+`extra-19-vertical-tabs-dark`; and `variant-<name>` for each
 optional stylesheet. A pattern that matches nothing is an error, so a typo
 cannot quietly shrink the comparison. Unselected views are left out of
 `summary.json` and `full/`.
@@ -1519,10 +1528,14 @@ inline pragma rather than a CI flag nobody finds later:
 
 ```css
 --in-content-page-background: var(--gnome-menu-background) !important; /* fxcss-keep: ESR 140 reads it */
+color: var(--optional-hook); /* fxcss-keep: set by an optional stylesheet */
 ```
 
-`--strict-vars` turns dead, stale and DevTools-only overrides into a non-zero
-exit for CI; `fxcss-keep` lines are exempt.
+`--strict-vars` turns dead, stale and DevTools-only overrides — as well as
+undefined custom property reads with no fallback value when `omni.ja` is
+scanned — into a non-zero exit for CI. Reads with a fallback such as
+`var(--user-hook, 4px)` remain advisory, and `/* fxcss-keep */` comments
+exempt deliberate overrides or reads on their own line.
 
 #### Unused and unreachable code
 
@@ -1555,8 +1568,9 @@ Firefox provides.
 Pass `--no-unused` to skip the section.
 
 Use `--strict` to fail on actionable selector findings and `--strict-vars`
-for dead custom properties. Unreachable stylesheet reports remain advisory;
-`/* fxcss-keep */` marks deliberate property overrides.
+for dead custom properties and unfallback'd undefined reads. Unreachable
+stylesheet reports remain advisory; `/* fxcss-keep */` marks deliberate
+property overrides or reads.
 
 ## GitHub Actions workflows
 
@@ -1627,7 +1641,8 @@ The default setup writes three cooperating workflows:
 2. **Publish:** validate the artifacts, publish images to `ci-previews`, and
    create or update the preview comment. Unchanged views remain available as
    full screenshots.
-3. **Clean up:** remove a PR's published images when it closes.
+3. **Clean up:** remove published images for closed PRs on every merge to the
+   default branch and on a weekly schedule for PRs closed without merging.
 
 Preview comments start once the workflows are on the default branch.
 First-time contributor runs may need GitHub's approval step. Rendering PR

@@ -67,6 +67,7 @@ VIEWS = (
     View("11-settings", "Settings", "Settings", True, (0, 25), ()),
     View("12-unfocused", "Unfocused window", "Window", True, (0, 28), ()),
     View("13-urlbar-results", "Address bar results", "Address bar", True, (0, 28), ()),
+    View("14-addons", "Add-ons Manager", "Settings", True, (0, 29), ()),
     View("04-audio", "Tab playing audio", "Tabs", False, None, ()),
     View("05-muted", "Tab muted", "Tabs", False, None, ()),
     View("06-containers", "Container tabs", "Tabs", False, None, ()),
@@ -79,6 +80,11 @@ VIEWS = (
     View("13-customize", "Customize mode", "Toolbars", False, None, ()),
     View("14-vertical-tabs", "Vertical tabs", "Tabs", False, None, ("Firefox before 133",)),
     View("15-toolbar", "Custom toolbar", "Toolbars", False, None, ()),
+    View("16-sidebar-bookmarks-dark", "Bookmarks sidebar (dark)", "Sidebar", False, (0, 29), ()),
+    View("17-sidebar-history-dark", "History sidebar (dark)", "Sidebar", False, (0, 29), ()),
+    View("18-customize-dark", "Customize mode (dark)", "Toolbars", False, (0, 29), ()),
+    View("19-vertical-tabs-dark", "Vertical tabs (dark)", "Tabs", False, (0, 29),
+         ("Firefox before 133",)),
 )
 SCHEME_VIEWS = tuple(v for v in VIEWS if v.schemes)
 EXTRA_VIEWS = tuple(v for v in VIEWS if not v.schemes)
@@ -288,7 +294,7 @@ def validate_coverage(directory, expected=None):
             reason = record.get("reason")
             view = view_info(name)
             valid = bool(view and reason in view.unsupported)
-            if name == "extra-14-vertical-tabs" and reason == "Firefox before 133":
+            if name in ("extra-14-vertical-tabs", "extra-19-vertical-tabs-dark") and reason == "Firefox before 133":
                 version = re.match(r"\d+", str(report.get("browser", {}).get("version", "")))
                 valid = bool(version and int(version[0]) < 133)
             if not valid:

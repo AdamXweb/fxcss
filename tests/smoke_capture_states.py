@@ -38,6 +38,12 @@ STATE_CHROME_CSS = """
 :root:dir(rtl) #nav-bar { background: #32ac71 !important; }
 /* The revamped sidebar hides #sidebar-header; its container stays visible. */
 #sidebar-box { border: 6px solid #ff2d55 !important; }
+#customization-container { border: 6px solid #ff2d55 !important; }
+@media (prefers-color-scheme: dark) {
+  #sidebar-box { border-color: #30b0c7 !important; }
+  #customization-container { border-color: #30b0c7 !important; }
+  #tabbrowser-tabs[orient="vertical"] { background-color: #0a84ff !important; }
+}
 #tabbrowser-tabs[orient="vertical"] { background-color: #34c759 !important; }
 #home-button { background-color: #ff9500 !important; }
 .tabbrowser-tab[soundplaying]:not([muted]) .tab-content { background: #e6194b !important; }
@@ -56,17 +62,20 @@ panel:has(> .searchmode-switcher-panel-list) { --panel-background: #34c759 !impo
 /* The address bar's results dropdown. */
 #urlbar .urlbarView-row { background-color: #ffcc00 !important; }
 """
-STATE_CONTENT_CSS = """@-moz-document url-prefix("about:preferences") {
+STATE_CONTENT_CSS = """@-moz-document url-prefix("about:preferences"), url-prefix("about:addons") {
   body { background-color: #e6194b !important; }
 }
 """
 STATE_VIEWS = frozenset(
-    {"extra-10-sidebar-bookmarks", "extra-11-sidebar-history", "extra-12-rtl", "extra-14-vertical-tabs",
-     "extra-15-toolbar", "extra-04-audio", "extra-05-muted"}
+    {"extra-10-sidebar-bookmarks", "extra-11-sidebar-history", "extra-12-rtl",
+     "extra-13-customize", "extra-14-vertical-tabs", "extra-15-toolbar",
+     "extra-16-sidebar-bookmarks-dark", "extra-17-sidebar-history-dark",
+     "extra-18-customize-dark", "extra-19-vertical-tabs-dark",
+     "extra-04-audio", "extra-05-muted"}
     | {f"{mode}-{view}" for mode in ("light", "dark")
        for view in ("05-toolbar-hover", "06-search-engine", "07-search-menu",
                     "08-app-menu", "09-extensions-panel", "10-account-panel", "11-settings",
-                    "12-unfocused", "13-urlbar-results")})
+                    "12-unfocused", "13-urlbar-results", "14-addons")})
 
 
 def fxcss(*args):

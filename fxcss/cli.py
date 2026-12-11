@@ -2985,6 +2985,12 @@ def _audit_report(args):
         dead_vars = (unused["unused_properties"]
                      + unused.get("stale_overrides", [])
                      + unused.get("devtools_only", []))
+        # Only fail --strict-vars on undefined reads with no fallback value
+        # when omni.ja was scanned (a live-only probe cannot see off-screen
+        # properties, and var(--hook, 4px) is an intentional fallback idiom).
+        missing_vars = ([item for item in unused.get("missing_properties", [])
+                         if not item.get("has_fallback", False)]
+                        if unused.get("packed") else [])
         if dead_vars:
             print(f"  --strict-vars: failing because {len(dead_vars)} custom "
                   f"propert{'ies' if len(dead_vars) != 1 else 'y'} no longer "
@@ -2994,6 +3000,16 @@ def _audit_report(args):
                 # The report that names them was hidden, and a failure that
                 # does not say which properties is not actionable.
                 for item in dead_vars:
+                    where = f"{item['file']}:{item['line']}" if item.get("file") else ""
+                    print(f"    {item['name']:<44} {where}".rstrip())
+                print()
+            failing = 1
+        if missing_vars:
+            print(f"  --strict-vars: failing because {_pl(len(missing_vars), 'custom property', 'custom properties')} "
+                  f"{_agree(len(missing_vars), 'are', 'is')} used without a fallback and never set "
+                  f"(mark deliberate ones /* fxcss-keep */)\n")
+            if args.no_unused:
+                for item in missing_vars:
                     where = f"{item['file']}:{item['line']}" if item.get("file") else ""
                     print(f"    {item['name']:<44} {where}".rstrip())
                 print()
@@ -3053,7 +3069,7 @@ def cmd_changelog(args):
 
     affected = delta.get("affects_theme") or []
     if affected:
-        print(f"\n  {len(affected)} of them are used by this theme:")
+        print(f"\n  {len(affected)} of them {_agree(len(affected), 'are', 'is')} used by this theme:")
         for token in affected:
             first = tokens[token][0]
             print(f"    {token:<44} {first['file']}:{first['line']}")
@@ -3103,10 +3119,20 @@ def cmd_shot(args):
             print(f"error: {exc}", file=sys.stderr)
             return 2
 
+    chosen_sheets = []
+    with_sheets = getattr(args, "with_sheets", None)
+    if with_sheets:
+        from . import fetch
+        plan = getattr(args, "_layout_plan", None)
+        repo_root = Path(plan["repo_root"]) if plan else theme
+        chosen_sheets = _match_sheets(with_sheets, fetch.describe(repo_root, theme, plan))
+        if chosen_sheets is None:
+            return 2
+
     toolbar = _toolbar_ops(args)
     firefox = choose_firefox(args.firefox)
     try:
-        with core.Session(theme, firefox) as session:
+        with core.Session(theme, firefox, theme_sheets=chosen_sheets) as session:
             if not getattr(args, "only_live", False):
                 kwargs = {"variants": variants, "toolbar": toolbar}
                 if views is not None:
@@ -3604,8 +3630,8 @@ def build_parser():
     a.add_argument("--strict", action="store_true",
                    help="exit non-zero if any selector needs attention (for CI)")
     a.add_argument("--strict-vars", action="store_true",
-                   help="exit non-zero if a custom property override is dead — "
-                        "this Firefox no longer reads the name (for CI)")
+                   help="exit non-zero if an override is dead or an unfallback'd "
+                        "custom property read is undefined (for CI)")
     a.add_argument("--no-unused", action="store_true",
                    help="skip the unused/unreachable section")
     a.set_defaults(func=cmd_audit)
@@ -3639,6 +3665,10 @@ def build_parser():
     s.add_argument("--variants", default=None, metavar="all|NAME[,NAME]",
                    help="also capture one view per optional stylesheet from "
                         "the theme's custom/ (or optional/, variants/) folder")
+    s.add_argument("--with", dest="with_sheets", default=None, metavar="NAME[,NAME]",
+                   help="enable optional stylesheets for the entire capture "
+                        "session (applying native import slots for both chrome "
+                        "and content sheets)")
     s.add_argument("--views", default=None, metavar="PATTERN[,PATTERN]",
                    help="capture only views whose names match, e.g. "
                         "'light-*,extra-14-vertical-tabs'; * and ? are wildcards. "
@@ -3767,6 +3797,8 @@ def _resolve_layouts(args):
         elif args.cmd == "audit" and args.patch:
             args.theme, args._layout_plan = layout.standard_root(args.theme, with_plan=True)
             layout.patch_source_paths(args._layout_plan, args.theme, [])
+        elif args.cmd == "shot" and getattr(args, "with_sheets", None):
+            args.theme, args._layout_plan = layout.standard_root(args.theme, with_plan=True)
         else:
             args.theme = layout.standard_root(args.theme)
     if getattr(args, "cmd", None) == "support":
