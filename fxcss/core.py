@@ -3171,6 +3171,26 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
         m.script(HIDE_SIDEBAR)
         time.sleep(1.0)
 
+    # Dark-mode sidebars run before Customize mode so EXIT_CUSTOMIZE cannot
+    # disturb #urlbar's textoverflow fade state on the active container tab.
+    if _want(coverage, "extra-16-sidebar-bookmarks-dark", "extra-17-sidebar-history-dark"):
+        session.set_dark(True)
+        time.sleep(2.0)
+        for panel, name in (("viewBookmarksSidebar", "extra-16-sidebar-bookmarks-dark"),
+                            ("viewHistorySidebar", "extra-17-sidebar-history-dark")):
+            if not _want(coverage, name):
+                continue
+            if _open_sidebar_panel(m, panel):
+                _shot(m, outdir, name, before=PIN_TABSTRIP, layout=True)
+            else:
+                print(f"  note: {panel} unavailable here; skipping that view",
+                      flush=True)
+        m.script(HIDE_SIDEBAR)
+        time.sleep(1.0)
+        session.set_dark(False)
+        if _want(coverage, "extra-13-customize"):
+            time.sleep(1.5)
+
     # Current Firefox ignores intl.uidirection entirely -- the pref reaches the
     # profile and the chrome stays LTR (measured, not assumed). The supported
     # lever is pseudo-localisation: intl.l10n.pseudo="bidi" builds the chrome
@@ -3194,32 +3214,16 @@ def _capture_views(session: Session, outdir: Path, modes=("light", "dark"),
         else:
             print("  note: customize mode unavailable; skipping that view", flush=True)
 
-    # Dark-mode variants of the sidebars and customize mode: themes frequently
-    # diverge in dark mode on sidebar promos, buttons, and footer links.
-    if _want(coverage, "extra-16-sidebar-bookmarks-dark",
-             "extra-17-sidebar-history-dark", "extra-18-customize-dark"):
+    if _want(coverage, "extra-18-customize-dark"):
         session.set_dark(True)
         time.sleep(2.0)
-        if _want(coverage, "extra-16-sidebar-bookmarks-dark", "extra-17-sidebar-history-dark"):
-            for panel, name in (("viewBookmarksSidebar", "extra-16-sidebar-bookmarks-dark"),
-                                ("viewHistorySidebar", "extra-17-sidebar-history-dark")):
-                if not _want(coverage, name):
-                    continue
-                if _open_sidebar_panel(m, panel):
-                    _shot(m, outdir, name, before=PIN_TABSTRIP, layout=True)
-                else:
-                    print(f"  note: {panel} unavailable here; skipping that view",
-                          flush=True)
-            m.script(HIDE_SIDEBAR)
-            time.sleep(1.0)
-        if _want(coverage, "extra-18-customize-dark"):
-            if m.script(ENTER_CUSTOMIZE):
-                time.sleep(2.5)
-                _shot(m, outdir, "extra-18-customize-dark", before=PIN_TABSTRIP, layout=True)
-                m.script(EXIT_CUSTOMIZE)
-                time.sleep(2.0)
-            else:
-                print("  note: customize mode unavailable; skipping that view", flush=True)
+        if m.script(ENTER_CUSTOMIZE):
+            time.sleep(2.5)
+            _shot(m, outdir, "extra-18-customize-dark", before=PIN_TABSTRIP, layout=True)
+            m.script(EXIT_CUSTOMIZE)
+            time.sleep(2.0)
+        else:
+            print("  note: customize mode unavailable; skipping that view", flush=True)
         session.set_dark(False)
 
     # Vertical tabs and a customised toolbar both leave the window changed in
