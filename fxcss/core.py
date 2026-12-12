@@ -326,7 +326,8 @@ user_pref("browser.places.importBookmarksHTML", false);
 
 # The Browser Toolbox is the devtools window that can inspect the browser's own
 # UI rather than page content -- the only built-in way to hover a toolbar button
-# and read its selector. It is off by default and needs all four of these.
+# and read its selector. It is off by default; these six prefs enable it,
+# disable the connection prompt, and open it in its own window.
 DEVTOOLS_PREFS = """
 user_pref("devtools.chrome.enabled", true);
 user_pref("devtools.debugger.remote-enabled", true);

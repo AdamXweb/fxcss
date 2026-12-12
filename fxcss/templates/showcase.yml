@@ -7,7 +7,7 @@ name: Showcase screenshots
 # These are for looking at, not for testing. They are captured with `--url`,
 # which writes to `live/` and is never part of a comparison: someone else's
 # page can change its content, title or favicon between two runs, and a theme
-# should not be blamed for that. The pass/fail check is `pr-preview.yml`.
+# should not be blamed for that. PR visual comparisons live in `pr-preview.yml`.
 
 on:
   workflow_dispatch:

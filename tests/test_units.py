@@ -1178,6 +1178,86 @@ class ReadmePreviewsTemplateTests(unittest.TestCase):
         self.assertIn("raw.githubusercontent.com", on)
 
 
+class DocsAndCliConsistencyTests(unittest.TestCase):
+    def test_next_steps_mentions_watch_pr_setting_and_main_master_triggers(self):
+        from fxcss.scaffold import next_steps
+        text = next_steps([], [], [], True, False, True)
+        self.assertIn("FXCSS_VARIANTS", text)
+        self.assertIn("FXCSS_OLDEST_FIREFOX", text)
+        self.assertIn("main/master", text)
+        self.assertIn("Allow GitHub Actions to create", text)
+
+    def test_every_cli_option_has_help_and_compare_hides_firefox(self):
+        import argparse
+        from fxcss import cli, complete
+        parser = cli.build_parser()
+        sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+        for name, sp in sub.choices.items():
+            for action in sp._actions:
+                if action.option_strings:
+                    self.assertIsNotNone(action.help, f"{name} {action.option_strings} missing help")
+        ns = parser.parse_args(["compare", "--base", "a", "--head", "b", "--out", "c", "--firefox", "stable"])
+        self.assertEqual(ns.firefox, "stable")
+        self.assertNotIn("--firefox", sub.choices["compare"].format_help())
+        opts, _ = complete._parser_bits()
+        self.assertNotIn("--firefox", opts["compare"])
+
+    def test_readme_commands_table_matches_cli_subcommands(self):
+        import argparse
+        import re
+        from fxcss import cli
+        parser = cli.build_parser()
+        sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
+        section = re.search(r"## Commands\n(.*?)\n## ", readme, re.S)
+        self.assertIsNotNone(section)
+        listed = set(re.findall(r"\[`([a-z]+)`\]\(#fxcss-[a-z]+\)", section.group(1)))
+        self.assertEqual(listed, set(sub.choices.keys()))
+
+    def test_available_variant_sheets_consistent_across_layouts(self):
+        from fxcss import cli, layout
+        # Flat at root with active custom sheet: not rediscovered as optional.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "userChrome.css").write_text('@import "custom/base.css";\n', encoding="utf-8")
+            (root / "custom").mkdir()
+            (root / "custom" / "base.css").write_text("#nav-bar { color: red; }\n", encoding="utf-8")
+            theme, plan = layout.standard_root(root, with_plan=True)
+            self.assertEqual(cli._available_variant_sheets(theme, plan), {})
+
+        # Flat in subfolder with repo-root optional sheet: root sheet discovered.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir()
+            (root / "src" / "userChrome.css").write_text("#nav-bar {}\n", encoding="utf-8")
+            (root / "custom").mkdir()
+            (root / "custom" / "nord.css").write_text("#nav-bar { color: blue; }\n", encoding="utf-8")
+            theme, plan = layout.standard_root(root, with_plan=True)
+            self.assertIn("nord", cli._available_variant_sheets(theme, plan))
+
+        # Nested standard with repo-root optional sheet: root sheet discovered.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "firefox" / "chrome").mkdir(parents=True)
+            (root / "firefox" / "chrome" / "userChrome.css").write_text("#nav-bar {}\n", encoding="utf-8")
+            (root / "custom").mkdir()
+            (root / "custom" / "nord.css").write_text("#nav-bar { color: blue; }\n", encoding="utf-8")
+            theme, plan = layout.standard_root(root, with_plan=True)
+            self.assertIn("nord", cli._available_variant_sheets(theme, plan))
+
+        # Content-only at root with duplicate stems in custom/ and extras/: no extra repo-root duplicates.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "userContent.css").write_text("body { color: red; }\n", encoding="utf-8")
+            (root / "custom").mkdir()
+            (root / "custom" / "nord.css").write_text("body { color: blue; }\n", encoding="utf-8")
+            (root / "extras").mkdir()
+            (root / "extras" / "nord.css").write_text("body { color: green; }\n", encoding="utf-8")
+            theme, plan = layout.standard_root(root, with_plan=True)
+            self.assertEqual(set(cli._available_variant_sheets(theme, plan)),
+                             {"chrome-custom-nord", "chrome-extras-nord"})
+
+
 class ProfileKindTests(unittest.TestCase):
     def test_channel_suffixes(self):
         from fxcss.install import profile_kind

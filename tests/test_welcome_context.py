@@ -156,7 +156,7 @@ class ContextTests(unittest.TestCase):
 
     def test_the_line_sits_under_the_tagline_lined_up_with_it(self):
         lines = cli.landing_text().splitlines()
-        self.assertEqual(lines[0].index("live-reload"), 9)
+        self.assertEqual(lines[0].index(cli.TAGLINE), 9)
         self.assertEqual(len(lines[1]) - len(lines[1].lstrip()), 9)
         self.assertIn("macOS", lines[1])
 

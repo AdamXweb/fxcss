@@ -15,6 +15,7 @@ Two rules this module lives by, because completion runs on every Tab press:
     so the entry point swallows everything and offers nothing instead.
 """
 
+import argparse
 from pathlib import Path
 
 # Options whose value is a filename: better handled by the shell's own file
@@ -43,6 +44,7 @@ def _parser_bits():
     options, helps = {}, {}
     for name, sub in subparsers.choices.items():
         options[name] = sorted({o for action in sub._actions
+                                if action.help is not argparse.SUPPRESS
                                 for o in action.option_strings})
     for action in subparsers._get_subactions():
         helps[action.dest] = action.help or ""

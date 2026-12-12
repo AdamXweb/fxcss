@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fxcss"
-description = "Live-reload, inspect and screenshot-test Firefox userChrome.css themes"
+description = "Try, install, live-reload and test Firefox userChrome.css themes"
 dynamic = ["version"]
 readme = "README.md"
 requires-python = ">=3.9"
@@ -16,12 +16,19 @@ classifiers = [
   "Intended Audience :: Developers",
   "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Software Development :: Testing",
 ]
 
-# Pillow does the image work: catalogue, compare, check, tweaks and
-# upgrade --compare. Everything else still imports it lazily, so a checkout
-# run without installing, or a --no-deps install, keeps working.
+# Pillow does the image work: catalogue, compare, check, tweaks,
+# upgrade --compare, and shot's four panel screen captures. Everything else
+# imports it lazily, so a checkout run without installing, or a --no-deps
+# install, keeps working (with panel captures reported as unsupported).
 dependencies = ["pillow>=10.1"]
 
 [project.optional-dependencies]
@@ -34,7 +41,7 @@ fxcss = "fxcss.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/AdamXweb/fxcss"
-Documentation = "https://github.com/AdamXweb/fxcss#readme"
+Documentation = "https://fxcss.com/docs"
 Changelog = "https://github.com/AdamXweb/fxcss/releases"
 Issues = "https://github.com/AdamXweb/fxcss/issues"
 

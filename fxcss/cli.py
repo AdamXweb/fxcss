@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fxcss - a testing toolkit for Firefox userChrome.css themes.
+"""fxcss - an all-in-one toolkit for Firefox userChrome.css themes.
 
     fxcss try          download a theme from GitHub and test-drive it
     fxcss install      install a theme into your real Firefox profile
@@ -91,7 +91,7 @@ GROUPS = (
     ("Set up", None, ("doctor", "completions"), ()),
 )
 
-TAGLINE = "live-reload, inspect and screenshot-test Firefox userChrome.css themes"
+TAGLINE = "try, install, live-reload and test Firefox userChrome.css themes"
 
 
 def _command_row(name, summary, width):
@@ -179,7 +179,8 @@ def landing_text():
         out.append(style.muted(line))
     out += ["",
             f"  {style.muted('Run')} {style.cmd('fxcss --help')} "
-            f"{style.muted('for every command and its options.')}",
+            f"{style.muted('for all commands, or')} {style.cmd('fxcss <command> --help')} "
+            f"{style.muted('for options.')}",
             ""]
     return "\n".join(out)
 
@@ -2574,6 +2575,15 @@ def cmd_new(args):
     return 0
 
 
+def _available_variant_sheets(theme, plan=None):
+    """Discover optional sheets consistently for `shot` and `tweaks`."""
+    available = core.find_variant_sheets(theme)
+    if plan and (plan.get("selected") or {}).get("subpath"):
+        for slug, sheet in core.find_variant_sheets(Path(plan["repo_root"]).resolve()).items():
+            available.setdefault(slug, sheet)
+    return available
+
+
 def cmd_tweaks(args):
     try:
         from . import tweaks
@@ -2583,15 +2593,17 @@ def cmd_tweaks(args):
     if not (theme / "chrome" / "userChrome.css").exists():
         print(f"error: no chrome/userChrome.css under {theme}", file=sys.stderr)
         return 2
+    plan = getattr(args, "_layout_plan", None)
     try:
-        available = core.find_variant_sheets(theme)
+        available = _available_variant_sheets(theme, plan)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if not available:
-        print("This theme ships no optional stylesheets (looked in custom/, "
-              "optional/, options/, extras/, variants/), so there is nothing "
-              "to document.", file=sys.stderr)
+        from . import inventory
+        dirs = ", ".join(f"{d}/" for d in inventory.OPTION_DIRS)
+        print(f"This theme ships no optional stylesheets (looked in {dirs}), "
+              "so there is nothing to document.", file=sys.stderr)
         return 2
     variants = {slug: [path] for slug, path in available.items()}
     for combo in args.combo or []:
@@ -2760,7 +2772,7 @@ def cmd_watch(args):
         session.reload_theme()
         print()
         print(f"  {style.good(style.TICK)} {style.strong('Theme loaded')}  "
-              f"{style.muted('saving any file under chrome/ reloads it')}")
+              f"{style.muted('saving .css/.svg files under chrome/ or custom/ reloads it')}")
         if not args.no_devtools:
             print(style.muted(f"    {TOOLBOX_KEY} in the browser opens the Browser "
                               "Toolbox, for the UI itself"))
@@ -3110,10 +3122,7 @@ def cmd_shot(args):
     spec = getattr(args, "variants", None)
     if spec:
         try:
-            available = core.find_variant_sheets(theme)
-            if repo_root != theme:
-                for slug, sheet in core.find_variant_sheets(repo_root).items():
-                    available.setdefault(slug, sheet)
+            available = _available_variant_sheets(theme, plan)
             variants = core.parse_variant_spec(spec, available)
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
@@ -3412,7 +3421,8 @@ def build_parser():
                     help="report what was found and stop, without launching")
     tr.add_argument("--toolbar", default=None, metavar="SPEC",
                     help="rearrange the toolbar, e.g. 'new-tab-button>nav-bar'")
-    tr.add_argument("--no-devtools", action="store_true")
+    tr.add_argument("--no-devtools", action="store_true",
+                    help="do not enable the Browser Toolbox in the throwaway profile")
     _menus(tr)
     tr.set_defaults(func=cmd_try)
 
@@ -3420,8 +3430,7 @@ def build_parser():
         "install", help="install a theme into your real Firefox profile",
         epilog="The profile's existing chrome/ is backed up first, and a "
                "manifest records every file written, so `fxcss uninstall` "
-               "puts everything back. Before 0.13, `install` was an alias "
-               "for `try`.")
+               "can undo it. Before 0.13, `install` was an alias for `try`.")
     ins.add_argument("repo", nargs="?", default=None,
                      help="owner/name, a github.com URL, or a local theme directory")
     ins.add_argument("--ref", default=None, help="tag, branch or commit to fetch")
@@ -3439,19 +3448,20 @@ def build_parser():
     ins.add_argument("--list-profiles", action="store_true",
                      help="list the Firefox profiles found and stop")
     ins.add_argument("--force", action="store_true",
-                     help="install optional sheets even when they cancel "
-                          "each other out")
+                     help="install despite conflicting optional sheets, unbuilt "
+                          "theme layouts, or file collisions")
     ins.add_argument("--yes", action="store_true",
                      help="skip the confirmation prompt")
     ins.set_defaults(func=cmd_install)
 
     un = sub.add_parser(
         "uninstall", help="remove an installed theme, restoring what was there",
-        epilog="Removes exactly the files `fxcss install` recorded in its "
-               "manifest and restores the chrome/ backup. Files fxcss did "
-               "not write are never deleted.")
+        epilog="Removes managed files whose hashes still match the manifest; "
+               "added, edited, unreadable or unverifiable files are kept. "
+               "Restores the chrome/ backup when nothing needs to be retained, "
+               "otherwise leaves the backup beside the kept files.")
     un.add_argument("--profile", default=None, metavar="NAME-OR-PATH",
-                    help="which Firefox profile (default: the one Firefox itself opens)")
+                    help="which Firefox profile (default: the profile with a managed theme)")
     un.add_argument("--list-profiles", action="store_true",
                     help="list the Firefox profiles found and stop")
     un.add_argument("--yes", action="store_true",
@@ -3467,7 +3477,7 @@ def build_parser():
                "--force says to.")
     _common(up, theme=False)      # --firefox, for --audit
     up.add_argument("--profile", default=None, metavar="NAME-OR-PATH",
-                    help="which Firefox profile (default: the one Firefox itself opens)")
+                    help="which Firefox profile (default: the profile with a managed theme)")
     up.add_argument("--check", action="store_true",
                     help="report only, changing nothing. Exit 0 when up to "
                          "date, 1 when an upgrade is available, 2 when it "
@@ -3495,7 +3505,8 @@ def build_parser():
                     help="how many backups to keep (default 3; the original "
                          "chrome/ is never pruned)")
     up.add_argument("--force", action="store_true",
-                    help="upgrade despite local edits or audit findings")
+                    help="upgrade despite local edits, audit findings, conflicting "
+                         "sheets, unbuilt layouts, or file collisions")
     up.add_argument("--no-colour", action="store_true", help="plain output")
     up.add_argument("--yes", action="store_true",
                     help="skip the confirmation prompt")
@@ -3512,7 +3523,7 @@ def build_parser():
                     help="owner/name or a github.com URL (default: work it "
                          "out from chrome/, when it says)")
     ad.add_argument("--profile", default=None, metavar="NAME-OR-PATH",
-                    help="which Firefox profile (default: the one Firefox itself opens)")
+                    help="which Firefox profile (default: the profile with an unmanaged chrome/ theme)")
     ad.add_argument("--ref", default=None,
                     help="check against this tag or branch only")
     ad.add_argument("--depth", type=int, default=10, metavar="N",
@@ -3529,7 +3540,7 @@ def build_parser():
                "What is currently installed becomes a backup in its turn, so "
                "a rollback can itself be rolled back.")
     rb.add_argument("--profile", default=None, metavar="NAME-OR-PATH",
-                    help="which Firefox profile (default: the one Firefox itself opens)")
+                    help="which Firefox profile (default: the profile with a managed theme)")
     rb.add_argument("--to", default=None, metavar="NAME",
                     help="which backup (default: the most recent)")
     rb.add_argument("--list", action="store_true",
@@ -3651,7 +3662,7 @@ def build_parser():
                         help="diff two Firefox builds to see what chrome changed")
     _common(cl)
     cl.add_argument("--against", default=None,
-                    help="path to the other firefox binary to compare with")
+                    help="another Firefox channel/fork name or binary path to compare with")
     cl.add_argument("--baseline", type=Path, default=None,
                     help="compare against a saved snapshot instead of a second browser")
     cl.add_argument("--show-all", action="store_true",
@@ -3673,9 +3684,11 @@ def build_parser():
     s.add_argument("--toolbar", default=None, metavar="SPEC",
                    help="arrangement for the toolbar view, e.g. "
                         "'new-tab-button>nav-bar, -downloads-button'")
+    from . import inventory
+    opt_dirs = ", ".join(f"{d}/" for d in inventory.OPTION_DIRS[1:])
     s.add_argument("--variants", default=None, metavar="all|NAME[,NAME]",
-                   help="also capture one view per optional stylesheet from "
-                        "the theme's custom/ (or optional/, variants/) folder")
+                   help=f"also capture one view per optional stylesheet from "
+                        f"the theme's {inventory.OPTION_DIRS[0]}/ (or {opt_dirs}) folder")
     s.add_argument("--with", dest="with_sheets", default=None, metavar="NAME[,NAME]",
                    help="enable optional stylesheets for the entire capture "
                         "session (applying native import slots for both chrome "
@@ -3690,7 +3703,8 @@ def build_parser():
     s.set_defaults(func=cmd_shot)
 
     c = sub.add_parser("compare", help="diff two screenshot sets")
-    _common(c, theme=False)
+    # Hidden compat flag; ignored by compare.
+    c.add_argument("--firefox", default=None, help=argparse.SUPPRESS)
     c.add_argument("--base", type=Path, required=True,
                    help="a directory of captures from `fxcss shot`")
     c.add_argument("--head", type=Path, required=True,
@@ -3702,7 +3716,8 @@ def build_parser():
                         "copy of every head capture (changed or not). To "
                         "publish plain screenshots, read <out>/full/ here or "
                         "`fxcss shot`'s --out directly")
-    c.add_argument("--platform", default="local")
+    c.add_argument("--platform", default="local",
+                   help="platform label recorded in summary.json (default: local)")
     c.add_argument("--views", default=None, metavar="PATTERN[,PATTERN]",
                    help="compare only captures whose names match, e.g. "
                         "'light-*,extra-07-many-tabs'; * and ? are wildcards. "
@@ -3725,7 +3740,8 @@ def build_parser():
     ck.add_argument("--strict", action=argparse.BooleanOptionalAction, default=None,
                     help="fail on actionable selector findings (default: true)")
     ck.add_argument("--strict-vars", action=argparse.BooleanOptionalAction, default=None,
-                    help="fail on dead custom properties (default: false)")
+                    help="fail on dead custom properties and undefined browser-chrome "
+                         "reads without a fallback (default: false)")
     ck.add_argument("--max-changed-percent", type=float,
                     help="fail if any view exceeds this percent of changed pixels (0–100)")
     ck.add_argument("--views", metavar="PATTERN[,PATTERN]",
@@ -3758,7 +3774,8 @@ def build_parser():
 
     g = sub.add_parser("catalogue", help="build the themeable UI directory")
     _common(g); _menus(g)
-    g.add_argument("--out", type=Path, default=Path("fxcss-catalogue"))
+    g.add_argument("--out", type=Path, default=Path("fxcss-catalogue"),
+                   help="output directory for the catalogue (default: fxcss-catalogue)")
     g.add_argument("--open", action="store_true", help="open the result when done")
     g.add_argument("--self-contained", dest="self_contained", action="store_true",
                    help="also write catalogue.html with images inlined, as one file")
@@ -3766,7 +3783,8 @@ def build_parser():
 
     sn = sub.add_parser("snapshot", help="record this Firefox's chrome names")
     _common(sn)
-    sn.add_argument("--out", type=Path, required=True)
+    sn.add_argument("--out", type=Path, required=True,
+                    help="output JSON file for the snapshot")
     sn.set_defaults(func=cmd_snapshot)
 
     cp = sub.add_parser(
@@ -3808,8 +3826,9 @@ def _resolve_layouts(args):
         elif args.cmd == "audit" and args.patch:
             args.theme, args._layout_plan = layout.standard_root(args.theme, with_plan=True)
             layout.patch_source_paths(args._layout_plan, args.theme, [])
-        elif args.cmd == "shot" and (getattr(args, "with_sheets", None)
-                                     or getattr(args, "variants", None)):
+        elif args.cmd == "tweaks" or (
+                args.cmd == "shot" and (getattr(args, "with_sheets", None)
+                                        or getattr(args, "variants", None))):
             args.theme, args._layout_plan = layout.standard_root(args.theme, with_plan=True)
         else:
             args.theme = layout.standard_root(args.theme)
