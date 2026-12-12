@@ -30,6 +30,7 @@ Run `fxcss <command> --help` for the options of each.
 """
 
 import argparse
+import math
 import os
 import re
 import shlex
@@ -1999,7 +2000,14 @@ def _upgrade(args):
 
     interactive = (sys.stdin.isatty() and sys.stdout.isatty()
                    and not os.environ.get("CI"))
-    picked = _choose_profile(args.profile, interactive, prefer="managed")
+    try:
+        picked = _choose_profile(args.profile, interactive, prefer="managed")
+    except SystemExit as exc:
+        # A string-valued SystemExit exits with 1, reserved for available updates.
+        if not isinstance(exc.code, str):
+            raise
+        print(exc.code, file=sys.stderr)
+        return 2
     manifest = install.read_manifest(picked["path"])
     from . import style
     _profile_header("upgrade", picked, manifest)
@@ -2020,7 +2028,12 @@ def _upgrade(args):
     info = None
     local_root = None
     if source.get("kind") == "local":
-        local_root = Path(source.get("path") or "")
+        recorded_path = source.get("path")
+        if not recorded_path or not Path(recorded_path).is_absolute() or "\0" in recorded_path:
+            print("error: the install record needs an absolute local source path. "
+                  "Reinstall from the intended directory.", file=sys.stderr)
+            return 2
+        local_root = Path(recorded_path)
         if not local_root.is_dir():
             print(f"\n  error: the directory this was installed from is gone "
                   f"({local_root})", file=sys.stderr)
@@ -2099,9 +2112,15 @@ def _upgrade(args):
               "moves it; `--commit`\n  follows the default branch instead.")
         return 0
 
-    workdir = Path(tempfile.mkdtemp(prefix="fxcss-upgrade-"))
     keep_pin = (source.get("ref_kind") == "explicit" and not args.ref and not args.commit
                 and bool(re.fullmatch(r"[0-9a-fA-F]{40}", str(source.get("resolved") or ""))))
+    if (remote and setup_requested and state["state"] == "pinned"
+            and not keep_pin and not args.ref and not args.commit):
+        print("error: this pin has no recorded commit. Changing options could "
+              "also change the theme. Pass --ref with the intended revision.",
+              file=sys.stderr)
+        return 2
+    workdir = Path(tempfile.mkdtemp(prefix="fxcss-upgrade-"))
     try:
         if local_root is not None:
             repo_root = local_root
@@ -2235,6 +2254,8 @@ def _upgrade(args):
                       "upgrade anyway.", file=sys.stderr)
                 return 1
 
+        additions = install.user_additions(picked["path"], manifest, moved=moved)
+        on_collision = "theme" if args.force else "stop"
         if args.compare:
             # Seeing beats being told: render what is installed and what the
             # upgrade would install, and diff them, before the question is
@@ -2246,6 +2267,21 @@ def _upgrade(args):
                 from . import compare as compare_mod
             except ImportError as exc:
                 return _needs_pillow("upgrade --compare", exc)
+            preview_root = theme_root
+            if continuity["kept"] or additions["files"]:
+                # Stage with _prepare_chrome so native @import slots keep the
+                # exact cascade order install_theme() will write.
+                preview_root = workdir / "compare-staged"
+                if preview_root.exists():
+                    shutil.rmtree(preview_root)
+                preview_root.mkdir(parents=True)
+                install._prepare_chrome(theme_root, preview_root / "chrome",
+                                        continuity["kept"], repo_root=plan["repo_root"])
+                install.preserve_additions(picked["path"], additions["files"],
+                                           preview_root / "chrome", on_collision)
+                if (theme_root / "configuration").is_dir():
+                    shutil.copytree(theme_root / "configuration",
+                                    preview_root / "configuration")
             firefox = choose_firefox(args.firefox)
             outdir = Path(tempfile.mkdtemp(prefix="fxcss-upgrade-compare-"))
             installed_prefs = manifest.get("user_js_block")
@@ -2257,19 +2293,6 @@ def _upgrade(args):
                               theme_prefs=installed_prefs) as session:
                 core.capture_views(session, outdir / "installed")
             print(f"\n  rendering {why} …")
-            preview_root = theme_root
-            if continuity["kept"]:
-                # Stage with _prepare_chrome so native @import slots keep the
-                # exact cascade order install_theme() will write.
-                preview_root = workdir / "compare-staged"
-                if preview_root.exists():
-                    shutil.rmtree(preview_root)
-                preview_root.mkdir(parents=True)
-                install._prepare_chrome(theme_root, preview_root / "chrome",
-                                        continuity["kept"], repo_root=plan["repo_root"])
-                if (theme_root / "configuration").is_dir():
-                    shutil.copytree(theme_root / "configuration",
-                                    preview_root / "configuration")
             with core.Session(preview_root, firefox,
                               theme_prefs=new_prefs) as session:
                 core.capture_views(session, outdir / "new")
@@ -2283,7 +2306,7 @@ def _upgrade(args):
 
         _report_checklist(plan["repo_root"], theme_root, plan, pref_files)
         _running_note(picked)
-        _report_additions(install.user_additions(picked["path"], manifest, moved=moved))
+        _report_additions(additions)
         if not _confirm(f"\n  Upgrade to {why}?", interactive, args.yes):
             print(style.muted("  Nothing changed."))
             return 1
@@ -2302,18 +2325,13 @@ def _upgrade(args):
         extra = {"layout": _layout_record(plan), "pref_files": pref_files,
                  "sheet_paths": _sheet_paths(continuity["kept"], facts),
                  "sheet_ids": _sheet_ids(continuity["kept"], facts)}
-        try:
-            result = install.install_theme(
-                theme_root, picked["path"], theme_id,
-                sheets=continuity["kept"], source=new_source,
-                # The chrome/ from before fxcss ever ran here, carried forward so
-                # `uninstall` still reaches it however many upgrades happen.
-                origin_backup=manifest.get("origin_backup"),
-                on_collision="theme" if args.force else "stop",
-                extra=extra, repo_root=plan["repo_root"])
-        except install.CollisionError as exc:
-            _report_collision(exc)
-            return 2
+        result = install.install_theme(
+            theme_root, picked["path"], theme_id,
+            sheets=continuity["kept"], source=new_source,
+            # The chrome/ from before fxcss ever ran here, carried forward so
+            # `uninstall` still reaches it however many upgrades happen.
+            origin_backup=manifest.get("origin_backup"),
+            on_collision=on_collision, extra=extra, repo_root=plan["repo_root"])
         print()
         _rows([("backup", f"the previous version, kept as {result['backup']}")])
         _report_preserved(result)
@@ -2325,8 +2343,11 @@ def _upgrade(args):
                   "made, so\n  one is kept — the original chrome/ is never "
                   "pruned either way.")
             keep = 1
+        # Count this backup toward the allowance, but never discard it
+        # because a clock change put an earlier upgrade ahead of it.
         removed = install.prune_backups(
-            picked["path"], keep, protect=[manifest.get("origin_backup")])
+            picked["path"], keep - 1 if keep is not None else None,
+            protect=[manifest.get("origin_backup"), result["backup"]])
         if removed:
             _rows([("pruned", f"{_pl(len(removed), 'older backup')}, keeping the "
                               f"newest {keep}")])
@@ -2334,7 +2355,10 @@ def _upgrade(args):
         _then("Restart Firefox to see it;", "`fxcss rollback`",
               "puts the previous version back.")
         return 0
-    except RuntimeError as exc:
+    except install.CollisionError as exc:
+        _report_collision(exc)
+        return 2
+    except (OSError, RuntimeError) as exc:
         print(f"\n  error: {exc}", file=sys.stderr)
         return 2
     finally:
@@ -2749,6 +2773,9 @@ def _fit_names(names, width):
 
 
 def cmd_watch(args):
+    if not math.isfinite(args.interval) or args.interval <= 0:
+        print("error: --interval must be a finite number greater than zero", file=sys.stderr)
+        return 2
     theme = args.theme.resolve()
     firefox = choose_firefox(args.firefox)
     _install_signal_handlers()
@@ -2780,24 +2807,32 @@ def cmd_watch(args):
         print()
 
         state = _fingerprint(theme)
+        retry = None
         reloads = 0
         try:
             while True:
                 time.sleep(args.interval)
                 current = _fingerprint(theme)
                 if current == state:
+                    retry = None
                     continue
                 changed = sorted({p for p in set(current) | set(state)
                                   if current.get(p) != state.get(p)})
-                state = current
                 t0 = time.perf_counter()
                 try:
                     session.reload_theme()
                 except Exception as exc:  # a half-saved file must not kill the loop
+                    # Retry a transient read failure on the next poll. After
+                    # two failures wait for another edit to avoid a busy loop.
+                    if retry == current:
+                        state, retry = current, None
+                    else:
+                        retry = current
                     print(f"  {style.bad(style.CROSS)} "
                           f"{style.muted(time.strftime('%H:%M:%S'))}  "
                           f"{style.bad('reload failed')}  {exc}")
                     continue
+                state, retry = current, None
                 reloads += 1
                 names = _fit_names([p.name for p in changed], 30)
                 ms = f"{(time.perf_counter() - t0) * 1000:.0f}"
@@ -3062,7 +3097,11 @@ def cmd_changelog(args):
 
     snapshots = {}
     if args.baseline:
-        data, dom = audit.load_snapshot(args.baseline)
+        try:
+            data, dom = audit.load_snapshot(args.baseline)
+        except (OSError, ValueError) as exc:
+            print(f"error: cannot read snapshot {args.baseline}: {exc}", file=sys.stderr)
+            return 2
         snapshots["before"], snapshots["before_version"] = dom, data["version"]
         print(f"fxcss changelog\n  before: {args.baseline} (Firefox {data['version']})")
         print(f"  after:  {after_bin}\n")

@@ -25,6 +25,7 @@ says so when it meets one of them rather than guessing. A GitHub token is
 only ever sent to GitHub hosts, including across redirects.
 """
 
+import http.client
 import io
 import json
 import os
@@ -270,8 +271,10 @@ def _api(path):
                     "it; or pass --ref to skip the lookups.")
             raise FetchError(f"GitHub refused the request (rate limit). {hint}") from exc
         raise FetchError(f"GitHub answered {exc.code} {exc.reason} for {path}") from exc
-    except urllib.error.URLError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise _unreachable(exc) from exc
+    except ValueError as exc:
+        raise FetchError("GitHub returned an unreadable JSON response") from exc
 
 
 def _api_url(url, what):
@@ -286,8 +289,10 @@ def _api_url(url, what):
             raise FetchError(f"{what} refused the request (rate limit); try again later "
                              "or pass --ref to skip the lookups.") from exc
         raise FetchError(f"{what} answered {exc.code} {exc.reason} for {url}") from exc
-    except urllib.error.URLError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise _unreachable(exc, what) from exc
+    except ValueError as exc:
+        raise FetchError(f"{what} returned an unreadable JSON response") from exc
 
 
 def not_found(owner, name, host="github.com"):
@@ -769,7 +774,7 @@ def download(owner, name, ref, into: Path, host="github.com"):
                 "or ref was not found.\n"
                 f"  {not_found(owner, name, host).args[0].splitlines()[0]}") from exc
         raise FetchError(f"could not download {owner}/{name}@{ref}: {exc}") from exc
-    except urllib.error.URLError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise _unreachable(exc, what) from exc
     if len(payload) > MAX_ARCHIVE_BYTES:
         raise FetchError("archive is larger than 80 MB; refusing")
@@ -784,7 +789,7 @@ def download(owner, name, ref, into: Path, host="github.com"):
                 archive.extractall(into, members=members, filter="data")
             except TypeError:  # Python < 3.12 has no filter parameter
                 archive.extractall(into, members=members)
-    except tarfile.TarError as exc:
+    except (tarfile.TarError, EOFError) as exc:
         raise FetchError(f"the download from {what} was not a readable archive: {exc}") from exc
 
     entries = [p for p in into.iterdir() if p.is_dir()]

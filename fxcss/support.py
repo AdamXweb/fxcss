@@ -28,6 +28,7 @@ platform-specific rename, but it does not invent one.
 
 import bisect
 import gzip
+import http.client
 import json
 import os
 import re
@@ -37,6 +38,7 @@ import tarfile
 import tempfile
 import urllib.error
 import urllib.request
+import zlib
 from pathlib import Path
 
 from . import audit, omni
@@ -139,7 +141,7 @@ def download_names(version):
                 if exc.code == 404:
                     continue
                 raise Unavailable(f"archive.mozilla.org answered {exc.code} for Firefox {version}")
-            except (urllib.error.URLError, OSError, tarfile.TarError, EOFError) as exc:
+            except (OSError, http.client.HTTPException, tarfile.TarError, EOFError) as exc:
                 raise Unavailable(f"could not download Firefox {version}: {exc}") from exc
             if not paths:
                 raise Unavailable(f"the Firefox {version} archive has no omni.ja")
@@ -167,11 +169,15 @@ class Builds:
         names = None
         try:
             data = json.loads(gzip.decompress(path.read_bytes()))
-            if data.get("format") == INDEX_FORMAT and data.get("version") == version:
-                names = {k: set(data[k]) for k in ("ids", "classes", "properties")}
+            fields = ("ids", "classes", "properties")
+            if (isinstance(data, dict) and data.get("format") == INDEX_FORMAT
+                    and data.get("version") == version
+                    and all(isinstance(data.get(k), list)
+                            and all(isinstance(v, str) for v in data[k]) for k in fields)):
+                names = {k: set(data[k]) for k in fields}
                 self.loaded[version] = names
                 return names
-        except (OSError, ValueError, KeyError, TypeError, EOFError):
+        except (OSError, ValueError, EOFError, zlib.error):
             pass
         if self.downloads >= self.max_downloads:
             raise OutOfDownloads(version)
@@ -216,7 +222,7 @@ def release_info(timeout=15):
     try:
         with _open(PRODUCT_DETAILS, timeout) as response:
             data = json.loads(response.read(1_000_000))
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):
         return None
     if not isinstance(data, dict):
         return None
@@ -415,6 +421,11 @@ def analyse(found, series, builds):
         try:
             names = at(i)
         except OutOfDownloads:
+            # A recently retired name can be absent from both endpoints.
+            # Without a previous release we cannot rule out this loss.
+            if any(item["change"] == "removed" and not matches(item, oldest)
+                   and not matches(item, newest) for item in found):
+                raise
             break
         if names is not None:
             previous = i
@@ -495,8 +506,8 @@ def run_check(base, head, firefox, oldest="esr", cache=None, max_downloads=MAX_D
               "exact": True}
     if floor < current and found:
         report["dropped"], report["added"] = analyse(found, series, builds)
-    elif floor < current:
-        builds.get(series[0][1])  # still proves the oldest build is reachable
+    elif floor < current and builds.get(series[0][1]) is None:
+        raise Unavailable(f"the archive has no Linux build of Firefox {series[0][1]}")
     for key, bucket in (("breaks_below", "dropped"), ("new_only_from", "added")):
         if report[bucket]:
             report[key] = max(f["since"] for f in report[bucket])
