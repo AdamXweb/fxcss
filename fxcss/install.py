@@ -798,6 +798,23 @@ def _digest(path):
         return None
 
 
+def pinned_tree_digest(root):
+    """Identify an unpacked --ref download, including unselected options.
+
+    The archive's wrapper name, timestamps and compression can change between
+    downloads. Hash the relative names and file contents instead.
+    """
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            content = _digest(path)
+            if content is None:
+                raise RuntimeError(f"could not verify the pinned file {path}")
+            digest.update(path.relative_to(root).as_posix().encode("utf-8", "surrogateescape"))
+            digest.update(b"\0" + bytes.fromhex(content))
+    return digest.hexdigest()
+
+
 def local_changes(profile, manifest=None, moved=None):
     """Every file that differs from the version the manifest names.
 
@@ -944,14 +961,18 @@ def preservation_plan(profile, additions, staged_chrome):
     return plan
 
 
-def _carry_additions(profile, carry, staged_chrome):
-    """Copy user-added files into staging at the same chrome/-relative place."""
+def preserve_additions(profile, additions, staged_chrome, on_collision="stop"):
+    """Carry personal files into a staged install or preview using the same rules."""
     profile, staged_chrome = Path(profile), Path(staged_chrome)
-    for relative in carry:
+    plan = preservation_plan(profile, additions, staged_chrome)
+    if plan["collisions"] and on_collision == "stop":
+        raise CollisionError(plan["collisions"])
+    for relative in plan["carry"]:
         parts = Path(relative).parts
         dest = staged_chrome.joinpath(*parts[1:])
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(profile.joinpath(*parts), dest)
+    return plan
 
 
 # --- install ----------------------------------------------------------------
@@ -965,14 +986,36 @@ def _timestamp():
 _UNSET = object()
 
 
-def _spare_name(profile, base):
-    """`base`, or `base-2`, `-3`… when two runs land in the same second."""
-    candidate = profile / base
-    counter = 2
-    while candidate.exists():
-        candidate = profile / f"{base}-{counter}"
+def _next_backup(profile, stamp):
+    """Keep the new backup first in rollback order, even if the clock went back.
+
+    Never fill a gap left by pruning an earlier same-second backup. Count
+    dangling links as occupied names too, so a rename cannot replace one.
+    """
+    stamp = str(stamp or _timestamp())
+    latest = (stamp, 0)
+    for path in profile.glob("chrome.backup-*"):
+        latest = max(latest, _backup_key(path.name))
+    stamp, counter = latest
+    base = f"chrome.backup-{stamp}"
+    while True:
         counter += 1
-    return candidate
+        candidate = profile / (base if counter == 1 else f"{base}-{counter}")
+        if not candidate.exists() and not candidate.is_symlink():
+            return candidate
+
+
+def _require_local(path):
+    """Reject a link before replacing, removing or writing through it."""
+    if path.is_symlink():
+        raise RuntimeError(f"cannot safely replace the symbolic link {path}. "
+                           f"Use a local copy of {path.name} for this operation.")
+
+
+def check_install_paths(profile):
+    """Check early in the CLI and again at the point of installation."""
+    _require_local(Path(profile) / "chrome")
+    _require_local(Path(profile) / "user.js")
 
 
 def adopt_theme(profile, theme_id, source, match, stamp=None):
@@ -997,13 +1040,13 @@ def adopt_theme(profile, theme_id, source, match, stamp=None):
 
     profile = Path(profile)
     chrome = profile / "chrome"
+    _require_local(chrome)
     if not (chrome / "userChrome.css").is_file():
         raise RuntimeError(f"no chrome/userChrome.css in {profile}")
-    if (chrome / MANIFEST_NAME).exists():
+    if (chrome / MANIFEST_NAME).exists() or (chrome / MANIFEST_NAME).is_symlink():
         raise RuntimeError("fxcss already manages this profile")
 
-    backup = _spare_name(profile, f"chrome.backup-{stamp or _timestamp()}")
-    shutil.copytree(chrome, backup)
+    backup = _next_backup(profile, stamp)
 
     present = sorted(p.relative_to(profile).as_posix()
                      for p in chrome.rglob("*")
@@ -1031,8 +1074,19 @@ def adopt_theme(profile, theme_id, source, match, stamp=None):
         "user_files": [name for name in present if name in extra
                        and Path(name).name.lower() not in OS_LITTER],
     }
-    (chrome / MANIFEST_NAME).write_text(
-        json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+    # A partial copy must never become a rollback candidate. Preserve links
+    # (including dangling ones) exactly as they were in the original tree.
+    with _profile_work(profile, "adopt") as work:
+        staged = work / "original"
+        shutil.copytree(chrome, staged, symlinks=True)
+        record = work / MANIFEST_NAME
+        record.write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+        staged.rename(backup)
+        try:
+            record.rename(chrome / MANIFEST_NAME)
+        except BaseException:
+            backup.rename(staged)
+            raise
     return manifest
 
 
@@ -1209,13 +1263,14 @@ def install_theme(theme_root, profile, theme_id, sheets=(), stamp=None,
                            f"under {theme_root}")
     if not profile.is_dir():
         raise RuntimeError(f"profile directory does not exist: {profile}")
+    check_install_paths(profile)
     if on_collision not in ("stop", "theme"):
         raise ValueError(f"on_collision must be 'stop' or 'theme', not {on_collision!r}")
 
     active = profile / "chrome"
     user_js = profile / "user.js"
     previous = read_manifest(profile)
-    backup = (_spare_name(profile, f"chrome.backup-{stamp or _timestamp()}").name
+    backup = (_next_backup(profile, stamp).name
               if active.exists() or active.is_symlink() else None)
     try:
         with tempfile.TemporaryDirectory(prefix=".fxcss-install-", dir=profile) as td:
@@ -1238,11 +1293,8 @@ def install_theme(theme_root, profile, theme_id, sheets=(), stamp=None,
             user_files, displaced = [], []
             if previous:
                 additions = user_additions(profile, previous)
-                plan = preservation_plan(profile, additions["files"], chrome)
-                if plan["collisions"] and on_collision == "stop":
-                    raise CollisionError(plan["collisions"])
+                plan = preserve_additions(profile, additions["files"], chrome, on_collision)
                 displaced = plan["collisions"]
-                _carry_additions(profile, plan["carry"], chrome)
                 user_files = sorted(plan["carry"])
             created = not user_js.exists()
             existing = "" if created else read_prefs(user_js)
@@ -1256,7 +1308,10 @@ def install_theme(theme_root, profile, theme_id, sheets=(), stamp=None,
             # state. Replacing one managed install with another -- an
             # upgrade, or `fxcss install` run a second time -- resets neither.
             if previous:
-                created = previous.get("user_js_created", created)
+                # Adoption leaves user.js alone. The first actual install
+                # establishes whether fxcss created it.
+                if not isinstance(previous.get("adopted"), dict):
+                    created = previous.get("user_js_created", created)
                 if origin_backup is _UNSET:
                     origin_backup = previous.get("origin_backup")
             manifest = {
@@ -1373,6 +1428,9 @@ def _read_manifest(path):
     source = data.get("source")
     if not isinstance(source, dict) or not source.get("kind"):
         data["source"] = parse_theme_id(data.get("theme"))
+    elif source["kind"] == "local" and not isinstance(source.get("path"), str):
+        # Profile labels and upgrade both consume this field as a path.
+        source["path"] = None
     if "origin_backup" not in data:
         # Nothing before schema 2 upgraded in place, so the only backup there
         # has ever been is the one this install made.
@@ -1426,13 +1484,13 @@ def safe_backup_name(recorded):
 def _backup_key(name):
     """Sort key for a chrome.backup-* name: (stamp, spare-copy counter).
 
-    `_spare_name` appends -2, -3 … when two runs land in the same second, and
+    `_next_backup` appends -2, -3 … when two runs land in the same second, and
     those sort wrongly as text once there are ten of them. Ordering decides
     which backup "the last one" means, so it is worth getting right.
     """
-    rest = name[len("chrome.backup-"):]
-    stamp, _, counter = rest.partition("-")
-    return (stamp, int(counter) if counter.isdigit() else 1)
+    match = re.fullmatch(r"chrome\.backup-([0-9]{14})(?:-([0-9]+))?", name)
+    # Hand-named copies remain selectable with --to, after dated backups.
+    return (match[1], int(match[2] or 1)) if match else ("", 0)
 
 
 def list_backups(profile):
@@ -1508,6 +1566,9 @@ def _clean_prefs(work, profile, manifest):
     stripped = strip_user_js_block(text)
     if stripped == text:
         return None
+    # A linked file with no managed block needs no write and must not block
+    # recovery. Both unlinking it and replacing it would detach the link.
+    _require_local(user_js)
     if not stripped.strip() and (manifest or {}).get("user_js_created"):
         return _REMOVE_PREFS
     return _stage_prefs(work, user_js, stripped)
@@ -1520,6 +1581,14 @@ def _swap_profile(profile, replacement, outgoing, prefs, work):
     succeeds. If restoring either directory fails, retain staging as well.
     """
     active = profile / "chrome"
+    user_js = profile / "user.js"
+    if user_js.is_symlink():
+        # Moving a directory can break the link even when prefs need no edit.
+        target = user_js.resolve()
+        for tree in (active, replacement):
+            if tree is not None and target.is_relative_to(tree.resolve()):
+                raise RuntimeError(f"cannot move {tree} because the symbolic link "
+                                   f"{user_js} points into it")
     moved = activated = False
     try:
         if active.exists() or active.is_symlink():
@@ -1548,6 +1617,7 @@ def _swap_profile(profile, replacement, outgoing, prefs, work):
 def rollback_to(profile, backup, stamp=None):
     """Restore a backup and its preferences, undoing failed swaps or Ctrl-C."""
     profile = Path(profile)
+    _require_local(profile / "chrome")
     name = safe_backup_name(backup)
     if not name:
         raise RuntimeError(f"{backup!r} is not a backup name fxcss will "
@@ -1558,19 +1628,20 @@ def rollback_to(profile, backup, stamp=None):
         raise RuntimeError(f"no such backup directory in {profile}: {name}")
     outgoing = read_manifest(profile)
     restored = _read_manifest(target / MANIFEST_NAME)
-    moved = _spare_name(profile, f"chrome.backup-{stamp or _timestamp()}")
+    moved = _next_backup(profile, stamp)
     summary = {"restored": name, "moved_aside": None,
                "theme": (restored or {}).get("theme"), "user_js": "untouched",
                "was": (outgoing or {}).get("theme")}
     with _profile_work(profile, "rollback") as work:
         prefs = None
         block = (restored or {}).get("user_js_block")
-        if restored is None:
+        if restored is None or isinstance(restored.get("adopted"), dict):
             prefs = _clean_prefs(work, profile, outgoing)
             if prefs is not None:
                 summary["user_js"] = "removed"
         elif isinstance(block, str):
             user_js = profile / "user.js"
+            _require_local(user_js)
             existing = read_prefs(user_js) if user_js.is_file() else ""
             prefs = _stage_prefs(work, user_js, user_js_with_block(existing, block))
             summary["user_js"] = "restored"
@@ -1655,7 +1726,7 @@ def prune_backups(profile, keep, protect=()):
         return []
     protected = {name for name in protect if name}
     candidates = [b for b in list_backups(profile)
-                  if b["name"] not in protected and b["manifest"] is not None]
+                  if b["key"][0] and b["name"] not in protected and b["manifest"] is not None]
     removed = []
     for backup in candidates[max(keep, 0):]:
         shutil.rmtree(backup["path"], ignore_errors=True)
@@ -1708,6 +1779,8 @@ def uninstall_theme(profile, stamp=None):
     profile = Path(profile)
     chrome = profile / "chrome"
     manifest = read_manifest(profile)
+    if manifest:
+        _require_local(chrome)
     backups = [b for b in list_backups(profile) if not b["path"].is_symlink()]
     stamp = stamp or _timestamp()
     summary = {"removed": 0, "restored": None, "moved_aside": None,

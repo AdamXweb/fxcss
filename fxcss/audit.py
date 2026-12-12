@@ -1545,4 +1545,10 @@ def make_snapshot(session, verbose=False):
 def load_snapshot(path: Path):
     import json
     data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("version"), str):
+        raise ValueError("expected a Firefox snapshot with a version")
+    for field in ("ids", "classes"):
+        values = data.get(field)
+        if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+            raise ValueError(f"expected a list of strings for {field}")
     return data, {"ids": set(data["ids"]), "classes": set(data["classes"])}

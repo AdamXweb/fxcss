@@ -391,6 +391,11 @@ assume:
 Scripts and CI never see any of these prompts: without a terminal the release
 wins, as before, with a one-line note that `--commit` exists.
 
+If a dotfiles manager links your profile's `chrome/` or `user.js` to a shared
+location, `install` and `upgrade` stop before replacing either link. You can
+still run `upgrade --check`. Recovery can leave a linked `user.js` in place
+when it needs no edits and its target stays put.
+
 The install is what a theme's install script does, done carefully:
 
 - the complete replacement is prepared before your existing `chrome/` moves
@@ -594,6 +599,12 @@ fxcss rollback                       # …and back again
 tag, one that followed a branch moves to that branch's current commit, and one
 pinned with `--ref` does not move at all unless you say so.
 
+When changing options on a pin, fxcss reuses the recorded commit if it has
+one. Otherwise it checks the downloaded files against the original download.
+For older pins it checks whether the download reproduces the installed files
+and preferences with the original options. If verification fails, the command
+exits with code 2. To accept a change, pass `--ref` with the revision you want.
+
 #### Changing the optional stylesheets
 
 `--with` changes which optional stylesheets an installed theme uses, such as
@@ -701,8 +712,11 @@ fxcss rollback --to chrome.backup-20260817014202
 ```
 
 Installs and upgrades that replace an existing `chrome/` keep it as a
-`chrome.backup-*`. Managed backups include the installation record, so the
-list can show what each one holds:
+`chrome.backup-*`. When the clock goes backwards, fxcss reuses the latest
+timestamp and increments the numeric suffix to preserve rollback order.
+Hand-named copies sort after timestamped backups and are exempt from pruning.
+Managed backups include the installation record, so the list can show what
+each one holds:
 
 ```console
 $ fxcss rollback --list
