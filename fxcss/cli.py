@@ -1750,9 +1750,15 @@ def cmd_install(args):
                    and not os.environ.get("CI"))
     workdir = Path(tempfile.mkdtemp(prefix="fxcss-install-"))
     try:
+        picked = None
+        if args.profile:
+            picked = _choose_profile(args.profile, interactive)
+            install.check_install_paths(picked["path"])
         got = _acquire(args, interactive, workdir, verb="installing from")
         if got is None:
             return 2
+        if got["remote"] and args.ref:
+            got["source"]["tree_sha256"] = install.pinned_tree_digest(got["repo_root"])
         planned = _plan_source(got["repo_root"], args, interactive, workdir,
                                remote=got["remote"], quiet=True)
         if planned is None:
@@ -1766,7 +1772,9 @@ def cmd_install(args):
         from . import style, checklist
         # The profile is part of what is being described, so it is settled
         # before the questions about what to put in it.
-        picked = _choose_profile(args.profile, interactive)
+        if picked is None:
+            picked = _choose_profile(args.profile, interactive)
+            install.check_install_paths(picked["path"])
         print()
         for line in _source_rows(plan, facts, found, got["remote"]):
             print(line)
@@ -1993,6 +2001,34 @@ def cmd_upgrade(args):
         style.set_colour(previous)
 
 
+def _recorded_sheets(manifest, facts):
+    from . import fetch
+    recorded = manifest.get("sheet_paths") if isinstance(manifest.get("sheet_paths"), dict) else {}
+    wanted = manifest.get("sheet_ids")
+    if not isinstance(wanted, list) or not all(isinstance(p, str) for p in wanted):
+        wanted = [recorded.get(stem, stem) for stem in (manifest.get("sheets") or [])]
+    return fetch.sheet_continuity(wanted, facts["variants"], facts.get("options"))
+
+
+def _matches_legacy_pin(manifest, facts, theme_root, repo_root):
+    """Older pins have no archive digest. Recreate the original selection
+    before considering new options, and require every installed file and
+    the managed preferences to match the original installation record.
+    """
+    from . import install
+    prefs = manifest.get("pref_files") or []
+    if (not manifest.get("digests") or not isinstance(prefs, list)
+            or not all(isinstance(p, str) for p in prefs + manifest["files"])):
+        return False
+    prior = _recorded_sheets(manifest, facts)
+    if prior["missing"]:
+        return False
+    digests = install.preview_digests(theme_root, prior["kept"], repo_root=repo_root)
+    block = install.user_js_body(theme_root, prefs, repo_root=repo_root)
+    return (digests == manifest["digests"] and set(digests) == set(manifest["files"])
+            and block == manifest.get("user_js_block"))
+
+
 def _upgrade(args):
     import shutil
     import tempfile
@@ -2017,6 +2053,12 @@ def _upgrade(args):
               "`fxcss profiles`\n  shows what is where.", file=sys.stderr)
         return 2
 
+    if not args.check:
+        try:
+            install.check_install_paths(picked["path"])
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
     source = manifest.get("source") or {}
     recorded_layout = manifest.get("layout") if isinstance(manifest.get("layout"), dict) else {}
     if args.subpath is None and recorded_layout.get("subpath"):
@@ -2112,14 +2154,11 @@ def _upgrade(args):
               "moves it; `--commit`\n  follows the default branch instead.")
         return 0
 
-    keep_pin = (source.get("ref_kind") == "explicit" and not args.ref and not args.commit
-                and bool(re.fullmatch(r"[0-9a-fA-F]{40}", str(source.get("resolved") or ""))))
-    if (remote and setup_requested and state["state"] == "pinned"
-            and not keep_pin and not args.ref and not args.commit):
-        print("error: this pin has no recorded commit. Changing options could "
-              "also change the theme. Pass --ref with the intended revision.",
-              file=sys.stderr)
-        return 2
+    pinned = state["state"] == "pinned" and not args.ref and not args.commit
+    keep_pin = (pinned and isinstance(source.get("resolved"), str)
+                and bool(re.fullmatch(r"[0-9a-fA-F]{40}", source["resolved"])))
+    verify_pin = pinned and not keep_pin
+    tree_digest = None
     workdir = Path(tempfile.mkdtemp(prefix="fxcss-upgrade-"))
     try:
         if local_root is not None:
@@ -2129,6 +2168,12 @@ def _upgrade(args):
             revision = source["resolved"] if keep_pin else fetch.snapshot_ref(target_ref, info)
             repo_root = fetch.download(info["owner"], info["name"], revision,
                                        workdir / "src", host=info["host"])
+            if verify_pin or args.ref:
+                tree_digest = install.pinned_tree_digest(repo_root)
+            if verify_pin and "tree_sha256" in source and tree_digest != source["tree_sha256"]:
+                print("error: the pinned download changed. Pass --ref with the intended "
+                      "revision before changing options.", file=sys.stderr)
+                return 2
 
         planned = _plan_source(repo_root, args, interactive, workdir,
                                remote=local_root is None, quiet=True)
@@ -2138,6 +2183,11 @@ def _upgrade(args):
             return 2
         plan, theme_root = planned
         facts = fetch.describe(plan["repo_root"], theme_root, plan)
+        if (verify_pin and "tree_sha256" not in source
+                and not _matches_legacy_pin(manifest, facts, theme_root, plan["repo_root"])):
+            print("error: the download could not reproduce the pinned installation. "
+                  "Pass --ref with the intended revision.", file=sys.stderr)
+            return 2
         found = _inventory_report(theme_root, facts, strict=True, force=args.force,
                                   quiet=True)
         if found is None:
@@ -2152,11 +2202,7 @@ def _upgrade(args):
                 return 2
             continuity = {"kept": selected, "missing": []}
         else:
-            recorded = manifest.get("sheet_paths") if isinstance(manifest.get("sheet_paths"), dict) else {}
-            wanted = manifest.get("sheet_ids")
-            if not isinstance(wanted, list) or not all(isinstance(p, str) for p in wanted):
-                wanted = [recorded.get(stem, stem) for stem in (manifest.get("sheets") or [])]
-            continuity = fetch.sheet_continuity(wanted, facts["variants"], facts.get("options"))
+            continuity = _recorded_sheets(manifest, facts)
         if continuity["missing"]:
             print(f"\n  error: the new version has no optional sheet named "
                   f"{', '.join(continuity['missing'])}.\n  It was renamed or "
@@ -2322,6 +2368,8 @@ def _upgrade(args):
                                          branch=source.get("ref") if source.get("ref_kind") == "branch" else None)
             if keep_pin:
                 new_source["resolved"] = source["resolved"]
+            if tree_digest:
+                new_source["tree_sha256"] = tree_digest
         extra = {"layout": _layout_record(plan), "pref_files": pref_files,
                  "sheet_paths": _sheet_paths(continuity["kept"], facts),
                  "sheet_ids": _sheet_ids(continuity["kept"], facts)}

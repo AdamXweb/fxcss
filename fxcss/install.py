@@ -794,6 +794,23 @@ def _digest(path):
         return None
 
 
+def pinned_tree_digest(root):
+    """Identify an unpacked --ref download, including unselected options.
+
+    The archive's wrapper name, timestamps and compression can change between
+    downloads. Hash the relative names and file contents instead.
+    """
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            content = _digest(path)
+            if content is None:
+                raise RuntimeError(f"could not verify the pinned file {path}")
+            digest.update(path.relative_to(root).as_posix().encode("utf-8", "surrogateescape"))
+            digest.update(b"\0" + bytes.fromhex(content))
+    return digest.hexdigest()
+
+
 def local_changes(profile, manifest=None, moved=None):
     """Every file that differs from the version the manifest names.
 
@@ -974,8 +991,7 @@ def _next_backup(profile, stamp):
     stamp = str(stamp or _timestamp())
     latest = (stamp, 0)
     for path in profile.glob("chrome.backup-*"):
-        if re.fullmatch(r"chrome\.backup-[0-9]{14}(?:-[0-9]+)?", path.name):
-            latest = max(latest, _backup_key(path.name))
+        latest = max(latest, _backup_key(path.name))
     stamp, counter = latest
     base = f"chrome.backup-{stamp}"
     while True:
@@ -990,6 +1006,12 @@ def _require_local(path):
     if path.is_symlink():
         raise RuntimeError(f"cannot safely replace the symbolic link {path}. "
                            f"Use a local copy of {path.name} for this operation.")
+
+
+def check_install_paths(profile):
+    """Check early in the CLI and again at the point of installation."""
+    _require_local(Path(profile) / "chrome")
+    _require_local(Path(profile) / "user.js")
 
 
 def adopt_theme(profile, theme_id, source, match, stamp=None):
@@ -1017,11 +1039,10 @@ def adopt_theme(profile, theme_id, source, match, stamp=None):
     _require_local(chrome)
     if not (chrome / "userChrome.css").is_file():
         raise RuntimeError(f"no chrome/userChrome.css in {profile}")
-    if (chrome / MANIFEST_NAME).exists():
+    if (chrome / MANIFEST_NAME).exists() or (chrome / MANIFEST_NAME).is_symlink():
         raise RuntimeError("fxcss already manages this profile")
 
     backup = _next_backup(profile, stamp)
-    shutil.copytree(chrome, backup)
 
     present = sorted(p.relative_to(profile).as_posix()
                      for p in chrome.rglob("*")
@@ -1049,8 +1070,19 @@ def adopt_theme(profile, theme_id, source, match, stamp=None):
         "user_files": [name for name in present if name in extra
                        and Path(name).name.lower() not in OS_LITTER],
     }
-    (chrome / MANIFEST_NAME).write_text(
-        json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+    # A partial copy must never become a rollback candidate. Preserve links
+    # (including dangling ones) exactly as they were in the original tree.
+    with _profile_work(profile, "adopt") as work:
+        staged = work / "original"
+        shutil.copytree(chrome, staged, symlinks=True)
+        record = work / MANIFEST_NAME
+        record.write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+        staged.rename(backup)
+        try:
+            record.rename(chrome / MANIFEST_NAME)
+        except BaseException:
+            backup.rename(staged)
+            raise
     return manifest
 
 
@@ -1211,8 +1243,7 @@ def install_theme(theme_root, profile, theme_id, sheets=(), stamp=None,
                            f"under {theme_root}")
     if not profile.is_dir():
         raise RuntimeError(f"profile directory does not exist: {profile}")
-    _require_local(profile / "chrome")
-    _require_local(profile / "user.js")
+    check_install_paths(profile)
     if on_collision not in ("stop", "theme"):
         raise ValueError(f"on_collision must be 'stop' or 'theme', not {on_collision!r}")
 
@@ -1436,9 +1467,9 @@ def _backup_key(name):
     those sort wrongly as text once there are ten of them. Ordering decides
     which backup "the last one" means, so it is worth getting right.
     """
-    rest = name[len("chrome.backup-"):]
-    stamp, _, counter = rest.partition("-")
-    return (stamp, int(counter) if counter.isdecimal() else 1)
+    match = re.fullmatch(r"chrome\.backup-([0-9]{14})(?:-([0-9]+))?", name)
+    # Hand-named copies remain selectable with --to, after dated backups.
+    return (match[1], int(match[2] or 1)) if match else ("", 0)
 
 
 def list_backups(profile):
@@ -1674,7 +1705,7 @@ def prune_backups(profile, keep, protect=()):
         return []
     protected = {name for name in protect if name}
     candidates = [b for b in list_backups(profile)
-                  if b["name"] not in protected and b["manifest"] is not None]
+                  if b["key"][0] and b["name"] not in protected and b["manifest"] is not None]
     removed = []
     for backup in candidates[max(keep, 0):]:
         shutil.rmtree(backup["path"], ignore_errors=True)

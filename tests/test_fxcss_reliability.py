@@ -97,6 +97,17 @@ class Reliability(unittest.TestCase):
         self.assertTrue(self.active.samefile(original))
         self.assertEqual(original.read_bytes(), b"/* personal */")
 
+    def test_linked_profile_stops_before_remote_install_or_upgrade_render(self):
+        self.manage("install", self.theme)
+        target = self.root / "shared.js"
+        self.prefs.rename(target)
+        self.link(self.prefs, target)
+        put(self.entry, "/* updated */")
+        with patch.object(cli, "_confirm", side_effect=AssertionError("unexpected prompt")):
+            self.manage("install", "org/repo", "--ref", "v2", expected=2)
+            self.manage("upgrade", "--compare", expected=2)
+        self.manage("upgrade", "--check", expected=1)
+
     def test_recovery_leaves_unrelated_linked_preferences_alone(self):
         put(self.active, "/* original */")
         self.manage("install", self.theme)
@@ -170,6 +181,26 @@ class Reliability(unittest.TestCase):
         self.manage("rollback")
         self.assertFalse(self.prefs.exists())
 
+    def test_adoption_preserves_dangling_links(self):
+        put(self.active, "/* mine */")
+        self.link(self.active.parent / "missing.css", self.root / "absent.css")
+        manifest = install.adopt_theme(self.profile, "example", {}, {})
+        self.assertTrue((self.profile / manifest["backup"] / "missing.css").is_symlink())
+
+    def test_failed_adoption_does_not_leave_a_partial_backup(self):
+        put(self.active, "/* mine */")
+
+        def fail(source, dest, **options):
+            put(dest / "partial.css", "")
+            raise OSError("copy interrupted")
+
+        with patch.object(shutil, "copytree", side_effect=fail), \
+                self.assertRaisesRegex(RuntimeError, "copy interrupted"):
+            install.adopt_theme(self.profile, "example", {}, {})
+        self.assertFalse(install.list_backups(self.profile))
+        self.assertIsNone(install.read_manifest(self.profile))
+        self.assertEqual(self.active.read_bytes(), b"/* mine */")
+
     def test_setup_change_respects_explicit_pin(self):
         info = {"owner": "org", "name": "repo", "host": "github.com",
                 "default_branch": "main", "commit": {"full_sha": "a" * 40, "sha": "aaaaaaa"},
@@ -197,6 +228,46 @@ class Reliability(unittest.TestCase):
             self.assertIn("custom/red.css", self.active.read_text())
             self.assertTrue(any(p.read_bytes() == self.entry.read_bytes()
                                 for p in self.active.parent.rglob("*.css")))
+
+    def test_setup_changes_on_tag_and_short_commit_pins(self):
+        info = {"owner": "org", "name": "repo", "host": "github.com",
+                "default_branch": "main", "release": None, "tracked": None}
+        option = put(self.theme / "custom/red.css", "#nav-bar { color: red }")
+        put(self.theme / "config/user.js", 'user_pref("example", true);')
+        with patch.object(fetch, "resolve", return_value=info), \
+                patch.object(fetch, "download", return_value=self.theme):
+            for ref in ("v2.0", "abcdef1"):
+                with self.subTest(ref=ref):
+                    self.manage("install", "org/repo", "--ref", ref)
+                    self.manage("upgrade", "--check", "--with", "red", expected=1)
+                    self.manage("upgrade", "--with", "red")
+                    self.manage("upgrade", "--check", "--with", "red")
+                    self.manage("upgrade", "--prefs", "config/user.js")
+                    self.assertIn(b'"example"', self.prefs.read_bytes())
+                    source = install.read_manifest(self.profile)["source"]
+                    self.assertEqual((source["ref_kind"], source["ref"]), ("explicit", ref))
+                    self.manage("uninstall")
+            self.manage("install", "org/repo", "--ref", "feature")
+            put(option, "/* changed only the unselected sheet */")
+            self.manage("upgrade", "--check", "--with", "red", expected=2)
+            self.assertIn("--ref", self.log.getvalue())
+
+    def test_legacy_pin_verifies_original_setup_before_changing_it(self):
+        info = {"owner": "org", "name": "repo", "host": "github.com",
+                "default_branch": "main", "release": None, "tracked": None}
+        put(self.theme / "custom/red.css", "#nav-bar { color: red }")
+        with patch.object(fetch, "resolve", return_value=info), \
+                patch.object(fetch, "download", return_value=self.theme):
+            self.manage("install", "org/repo", "--ref", "v2.0", "--with", "red")
+            meta = self.active.parent / install.MANIFEST_NAME
+            record = json.loads(meta.read_bytes())
+            del record["source"]["tree_sha256"]
+            put(meta, json.dumps(record))
+            self.manage("upgrade", "--check", "--with", "", expected=1)
+            put(self.entry, "/* the tag moved */")
+            self.manage("upgrade", "--with", "", expected=2)
+            self.assertIn("--ref", self.log.getvalue())
+            self.assertIn("custom/red.css", self.active.read_text())
 
     def test_missing_profile_check_is_not_update_available(self):
         self.assertEqual(self.command("upgrade", "--check", "--profile", self.root / "missing"), 2)
@@ -270,6 +341,20 @@ class Reliability(unittest.TestCase):
         self.assertEqual(self.active.read_bytes(), before)
         self.manage("rollback")
         self.assertEqual(self.active.read_bytes(), self.entry.read_bytes())
+
+    def test_hand_named_copy_does_not_displace_or_consume_a_rollback(self):
+        self.manage("install", self.theme)
+        manual = self.profile / "chrome.backup-mine"
+        shutil.copytree(self.active.parent, manual)
+        for index in range(3):
+            previous = self.active.read_bytes()
+            put(self.entry, f"/* version {index} */")
+            self.manage("upgrade", "--keep", "2")
+        self.assertEqual(len(install.list_backups(self.profile)), 3)
+        self.manage("rollback")
+        self.assertEqual(self.active.read_bytes(), previous)
+        self.manage("rollback", "--to", manual.name)
+        self.assertIn(b"one", self.active.read_bytes())
 
     def test_compare_preserves_png_it_did_not_generate(self):
         base, head, out = (self.root / d for d in ("base", "head", "out"))
