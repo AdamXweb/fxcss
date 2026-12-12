@@ -689,19 +689,26 @@ def _clear_previous(out):
     if not previous.exists():
         return
     data = json.loads(previous.read_text(encoding="utf-8"))
-    names = ({v["view"] for v in data["views"]} | set(data["only_in_head"])
-             | set(data.get("only_in_base", [])))
+    # Every current view has a full/ copy. Only pictured changes have
+    # a panel in the output root. A missing view creates neither.
+    full = {v["view"] for v in data["views"]} | set(data["only_in_head"])
+    panels = {v["view"] for v in data["views"] if v.get("image") == f'{v["view"]}.png'}
+    if "changed_views" not in data:
+        # Legacy reports could include panels and copies for removed views.
+        full.update(data.get("only_in_base", []))
+        panels.update(data.get("only_in_base", []))
+    for name in full | panels:
+        if not isinstance(name, str) or Path(name).name != name or "\\" in name:
+            raise ValueError("invalid filename in previous comparison summary")
     changes = {c.get("image") for c in data.get("changes", []) if isinstance(c, dict)}
     for image in changes:
         if isinstance(image, str) and CHANGE_IMAGE.fullmatch(image):
             path = out / image
             if path.is_file() or path.is_symlink():
                 path.unlink()
-    for name in names:
-        if not isinstance(name, str) or Path(name).name != name or "\\" in name:
-            raise ValueError("invalid filename in previous comparison summary")
-    for name in names:
-        for path in (out / f"{name}.png", out / "full" / f"{name}.png"):
+    for folder, names in ((out, panels), (out / "full", full)):
+        for name in names:
+            path = folder / f"{name}.png"
             if path.is_file() or path.is_symlink():
                 path.unlink()
     previous.unlink()
