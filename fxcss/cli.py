@@ -2021,17 +2021,17 @@ def _upgrade(args):
               "`fxcss profiles`\n  shows what is where.", file=sys.stderr)
         return 2
 
-    if manifest.get("overlays") or manifest.get("configuration_locked"):
-        print("  This configuration uses personal stylesheets or a lock. "
-              "Use fxcss plan and fxcss apply with your TOML file to preserve them.",
-              file=sys.stderr)
-        return 2
     source = manifest.get("source") or {}
     recorded_layout = manifest.get("layout") if isinstance(manifest.get("layout"), dict) else {}
     if args.subpath is None and recorded_layout.get("subpath"):
         args.subpath = recorded_layout["subpath"]
     if args.entry is None and recorded_layout.get("entry"):
         args.entry = recorded_layout["entry"]
+    if manifest.get("overlays") or manifest.get("configuration_locked"):
+        print("  This configuration uses personal stylesheets or a lock. "
+              "Use fxcss plan and fxcss apply with your TOML file to preserve them.",
+              file=sys.stderr)
+        return 2
 
     # What is there to move to?
     info = None
