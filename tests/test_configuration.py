@@ -104,6 +104,11 @@ class ConfigurationTests(unittest.TestCase):
         config = self.base / "fxcss/theme.toml"
         write(config, '[theme]\npath="source"\n[firefox]\nprofile="missing"\n')
         write(config.parent / "source/chrome/userChrome.css", "/* base */")
+        cwd = self.base / "empty-cwd"
+        cwd.mkdir()
+        previous = os.getcwd()
+        os.chdir(cwd)
+        self.addCleanup(os.chdir, previous)
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.base)}):
             self.assertIn("missing", self.invoke("apply", expect=2))
             self.invoke("apply", "--profile", "work")
@@ -327,3 +332,88 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual(complete.candidates(["fxcss", "export", "--out", ""], 3), [])
             for shell in complete.SHELLS:
                 self.assertIn("fxcss __complete", complete.script(shell))
+
+    def test_chained_symlink_escape_and_symlink_cycle_are_rejected(self):
+        nested = self.base / "dotfiles"
+        config = write(nested / "theme.toml", '[theme]\npath="repo"\n')
+        write(nested / "repo/chrome/userChrome.css", "/* base */")
+        shared = nested / "shared"
+        shared.mkdir(parents=True)
+        try:
+            (shared / "evil.css").symlink_to(self.entry)
+            (nested / "repo/chrome/shared").symlink_to(shared)
+        except OSError:
+            self.skipTest("cannot make symbolic links here")
+        before = snapshot(self.profile)
+        for command in ("plan", "lock", "apply"):
+            self.assertIn("outside", self.invoke(command, config, expect=2))
+        self.assertEqual(before, snapshot(self.profile))
+        (shared / "evil.css").unlink()
+        (shared / "loop").symlink_to(nested / "repo/chrome")
+        for command in ("plan", "lock", "apply"):
+            self.assertIn("cycle", self.invoke(command, config, expect=2))
+        self.assertEqual(before, snapshot(self.profile))
+
+    def test_profile_nested_inside_local_theme_is_rejected(self):
+        folder = self.base / "ancestor"
+        config = write(folder / "theme.toml", '[theme]\npath="."\n')
+        write(folder / "userChrome.css", "/* flat */")
+        nested_profile = folder / "profiles/work"
+        write(nested_profile / "prefs.js", "/* profile marker */")
+        before = snapshot(nested_profile)
+        with mock.patch.object(install, "discover_profiles",
+                               return_value=[{"name": "work", "path": nested_profile, "default": True}]):
+            for command in ("plan", "apply"):
+                self.assertIn("outside the target profile", self.invoke(command, config, expect=2))
+        self.assertEqual(before, snapshot(nested_profile))
+
+    def test_private_github_repo_resolve_commit_uses_cli_login(self):
+        sha = "c" * 40
+        with mock.patch.object(fetch, "_token", return_value=(None, None)), \
+                mock.patch.object(fetch, "branch_head", side_effect=[None, sha]) as head, \
+                mock.patch.object(fetch, "_use_cli_login", return_value=True) as cli_login:
+            self.assertEqual(fetch.resolve_commit("github.com", "u", "private", "v1"), sha)
+            cli_login.assert_called_once()
+            self.assertEqual(head.call_count, 2)
+
+    def test_remote_apply_export_round_trip_matches_without_drift(self):
+        write(self.file, '[theme]\nrepository="u/r"\nref="v2.2.0"\n')
+        commit = "d" * 40
+        with mock.patch.object(fetch, "branch_head", return_value=commit), \
+                mock.patch.object(fetch, "download", return_value=self.theme):
+            self.invoke("apply", self.file)
+            exported = self.base / "exported.toml"
+            self.invoke("export", "--out", exported)
+            self.assertIn(commit, exported.read_text())
+            self.invoke("apply", exported, "--check")
+
+    def test_unnormalized_duplicate_personal_stylesheets_are_rejected(self):
+        write(self.base / "personal.css", "/* mine */\n")
+        for sheets in ('["personal.css", "./personal.css"]', '["./personal.css", "personal.css"]',
+                       '["."]', '["./"]'):
+            write(self.file, f'[theme]\npath="theme"\n[custom]\nstylesheets={sheets}\n')
+            self.invoke("plan", self.file, expect=2)
+
+    def test_flat_theme_with_personal_css_does_not_install_overlay_twice(self):
+        folder = self.base / "flat-personal"
+        config = write(folder / "theme.toml",
+                       '[theme]\npath="."\n[custom]\nstylesheets=["personal.css"]\n')
+        write(folder / "userChrome.css", "/* flat */\n")
+        write(folder / "personal.css", "/* personal */\n")
+        self.invoke("apply", config)
+        self.assertFalse((self.chrome / "personal.css").exists())
+        self.assertTrue((self.chrome / "fxcss-personal/personal.css").is_file())
+        self.invoke("apply", config, "--check")
+
+    def test_renamed_remote_uses_canonical_name_when_ref_omitted(self):
+        write(self.file, '[theme]\nrepository="https://gitlab.com/old/repo"\n')
+        commit = "f" * 40
+        info = {"owner": "new", "name": "repo", "default_branch": "main",
+                "release": {"tag": "v1"}, "renamed_from": "old/repo"}
+        with mock.patch.object(fetch, "resolve", return_value=info), \
+                mock.patch.object(fetch, "resolve_commit", return_value=commit) as res_commit, \
+                mock.patch.object(fetch, "download", return_value=self.theme) as download:
+            self.invoke("apply", self.file)
+            res_commit.assert_called_once_with("gitlab.com", "new", "repo", "v1")
+            self.assertEqual(download.call_args.args[:3], ("new", "repo", commit))
+            self.invoke("apply", self.file, "--check")

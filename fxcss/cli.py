@@ -574,7 +574,7 @@ def _plan_source(repo_root, args, interactive, workdir, remote=False, quiet=Fals
     return plan, theme_root
 
 
-def _inventory_report(theme_root, facts, strict, force, quiet=False):
+def _inventory_report(theme_root, facts, strict, force, quiet=False, hint=True):
     """Say what loads and what does not; False when `strict` forbids going on."""
     from . import inventory
 
@@ -591,8 +591,9 @@ def _inventory_report(theme_root, facts, strict, force, quiet=False):
               "package, or its\n  own installer's output — rather than a copy of its sources.",
               file=sys.stderr)
         if strict and not force:
-            print("  Nothing was installed. Pass --force to install it as it is.",
-                  file=sys.stderr)
+            if hint:
+                print("  Nothing was installed. Pass --force to install it as it is.",
+                      file=sys.stderr)
             return None
     return found
 

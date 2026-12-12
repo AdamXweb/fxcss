@@ -570,6 +570,8 @@ def resolve_commit(host, owner, name, ref):
     encoded = urllib.parse.quote(ref, safe="")
     if host == "github.com":
         sha = branch_head(owner, name, ref)
+        if sha is None and _use_cli_login():
+            sha = branch_head(owner, name, ref)
     elif HOSTS[host] == "gitlab":
         project = urllib.parse.quote(f"{owner}/{name}", safe="")
         url = f"https://{host}/api/v4/projects/{project}/repository/commits/{encoded}"

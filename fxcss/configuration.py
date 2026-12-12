@@ -8,7 +8,7 @@ import shutil
 import sys
 import tempfile
 from argparse import Namespace
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import quote
 
 from . import fetch, install
@@ -76,13 +76,18 @@ def _names(table, key):
     values = table.get(key, [])
     if not isinstance(values, list):
         raise ValueError(f"{key} must be an array of strings")
+    normalized = []
     for value in values:
         _relative(_text(value, key))
         if key != "stylesheets" and "," in value:
             raise ValueError(f"put each {key} item in a separate string")
-    if len(values) != len(set(values)):
+        norm = PurePosixPath(value).as_posix()
+        if norm == ".":
+            raise ValueError(f"expected a relative file path in {key}: {value!r}")
+        normalized.append(norm)
+    if len(normalized) != len(set(normalized)):
         raise ValueError(f"duplicate item in {key}")
-    return values
+    return normalized
 
 
 def _config(data):
@@ -133,7 +138,9 @@ def _profile(spec, managed=False, name=None):
     try:
         return cli._choose_profile(spec, False, prefer="managed" if managed else None)
     except SystemExit as exc:
-        raise ValueError(str(exc).removeprefix("error: ")) from exc
+        msg = str(exc).removeprefix("error: ").replace(
+            "--list-profiles shows them", "fxcss profiles shows them")
+        raise ValueError(msg) from exc
 
 
 def _export(args):
@@ -226,19 +233,22 @@ def _remote(config, lock):
         ref = config.ref
         if not ref:
             info = fetch.resolve(owner, name, host=host)
+            owner = info.get("owner") or owner
+            name = info.get("name") or name
             ref, _ = fetch.choose_ref(info, "release")
         sha = fetch.resolve_commit(host, owner, name, ref)
-    return {"repository": config.repo, "requested": config.ref, "ref": ref, "commit": sha}
+    return {"repository": config.repo, "requested": config.ref, "ref": ref, "commit": sha}, (owner, name)
 
 
-def _acquire(config, base, work, lock):
+def _acquire(config, base, work, lock, target=None):
     if config.path:
         root = (base / config.path).resolve()
         if not root.is_relative_to(base) or not root.is_dir():
             raise ValueError(f"expected a local theme folder inside {base}: {config.path}")
         return root, str(root), install.parse_theme_id(str(root))
     parsed = fetch.parse_repo_spec(config.repo)
-    host, owner, name = parsed["host"], parsed["owner"], parsed["name"]
+    host = parsed["host"]
+    owner, name = target or (parsed["owner"], parsed["name"])
     source = {"host": host, "kind": parsed["kind"], "owner": owner, "name": name,
               "ref": lock["ref"], "ref_kind": "explicit", "resolved": lock["commit"],
               "path": None}
@@ -274,24 +284,65 @@ def _add_overlays(base, names, chrome):
     layer_stylesheets(target, imports)
 
 
+def _check_local_tree(root, base):
+    """Verify local theme symlinks stay inside `base` and never form cycles."""
+    ancestors, checked = set(), set()
+
+    def walk(directory):
+        try:
+            resolved = directory.resolve()
+        except (OSError, RuntimeError) as exc:
+            raise ValueError(f"cannot resolve theme link: {directory}") from exc
+        if not resolved.is_relative_to(base):
+            raise ValueError(f"theme link points outside the configuration folder: {directory}")
+        if resolved in ancestors:
+            raise ValueError(f"theme link creates a cycle: {directory}")
+        if resolved in checked:
+            return
+        ancestors.add(resolved)
+        try:
+            for entry in os.scandir(resolved):
+                item = Path(entry.path)
+                if entry.is_symlink():
+                    try:
+                        target = item.resolve()
+                    except (OSError, RuntimeError) as exc:
+                        raise ValueError(f"cannot resolve theme link: {item}") from exc
+                    if not target.is_relative_to(base):
+                        raise ValueError(
+                            f"theme link points outside the configuration folder: {item}")
+                    if target.is_dir():
+                        walk(item)
+                elif entry.is_dir(follow_symlinks=False):
+                    walk(item)
+        finally:
+            ancestors.remove(resolved)
+        checked.add(resolved)
+
+    walk(root)
+
+
 def _prepare(config, path, lock_path, work, root):
     from . import cli, layout
     base = path.parent
     if config.path:
-        # The standard layout is copied wholesale. A link must not silently
-        # pull unrelated files into a profile during an unattended apply.
-        for folder, dirs, files in os.walk(root):
-            for name in dirs + files:
-                item = Path(folder) / name
-                if item.is_symlink() and not item.resolve().is_relative_to(base):
-                    raise ValueError(f"theme link points outside the configuration folder: {item}")
+        # The standard layout is copied wholesale. A link (including a chained
+        # link through a directory inside `base`) must not silently pull
+        # unrelated files into a profile during an unattended apply.
+        _check_local_tree(root, base)
     plan = layout.discover(root, subpath=config.subpath, entry=config.entry, workdir=work / "layout")
-    # When theme.path is ".", a flat theme would otherwise include the lock
-    # in its own checksum on the next run and copy both files into Firefox.
-    theme = layout.materialize(plan, work / "layout", exclude_files=(path, lock_path))
+    # When theme.path is ".", a flat theme would otherwise include the config,
+    # its lock, or personal stylesheets in its own checksum and chrome/ copy.
+    exclude = {path, lock_path}
+    if config.path and config.overlays:
+        for name in config.overlays:
+            sheet = install.safe_theme_path(base, name)
+            if sheet and sheet.is_file():
+                exclude.add(sheet.resolve())
+    theme = layout.materialize(plan, work / "layout", exclude_files=exclude)
     repo = plan["repo_root"]
     facts = fetch.describe(repo, theme, plan)
-    if cli._inventory_report(theme, facts, strict=True, force=False, quiet=True) is None:
+    if cli._inventory_report(theme, facts, strict=True, force=False, quiet=True, hint=False) is None:
         raise ValueError("incomplete theme")
     sheets = cli._match_sheets(",".join(config.options), facts)
     if sheets is None or any(row["conflicting"] for row in cli._sheet_conflicts(sheets)):
@@ -358,9 +409,21 @@ def _diff(profile, prepared, source, extra, digests):
         if before != after:
             changes.append(f"~ {field}: {before} -> {after}")
 
-    if old:
+    new_resolved = (source.get("resolved") or "").lower()
+    old_resolved = (old_source.get("resolved") or "").lower()
+    same_commit_pin = (
+        old_source.get("kind") in fetch.REMOTE_KINDS
+        and old_source.get("kind") == source.get("kind")
+        and (old_source.get("host") or "github.com") == (source.get("host") or "github.com")
+        and old_source.get("owner") == source.get("owner")
+        and old_source.get("name") == source.get("name")
+        and bool(re.fullmatch("[0-9a-f]{40}", new_resolved))
+        and old_resolved == new_resolved
+        and (source.get("ref") or "").lower() == new_resolved
+    )
+    if old and not same_commit_pin:
         change("theme", label(old_source), label(source))
-    if old and label(old_source) == label(source):
+    if old and (same_commit_pin or label(old_source) == label(source)):
         change("tracking", old_source.get("ref_kind"), source.get("ref_kind"))
     for key, title in (("sheet_ids", "options"), ("pref_files", "preferences"),
                        ("overlays", "personal CSS")):
@@ -436,13 +499,16 @@ def _reconcile(args, config, path, work):
         if not profile.is_dir():
             raise ValueError(f"Firefox profile directory does not exist: {profile}")
     if config.repo:
-        remote = _remote(config, lock)
+        remote, target = _remote(config, lock)
         if locking:
             _write_lock(lock_path, remote)
             return 0
     else:
-        remote = None
-    root, theme_id, source = _acquire(config, base, work, remote)
+        remote, target = None, None
+    root, theme_id, source = _acquire(config, base, work, remote, target)
+    if not locking and (path.is_relative_to(profile) or root.is_relative_to(profile)
+                        or profile.is_relative_to(root)):
+        raise ValueError("keep the configuration and source outside the target profile")
     prepared, extra, digests = _prepare(config, path, lock_path, work, root)
     if config.path and (locking or lock is not None):
         snapshot = json.dumps([digests, prepared.block, extra], sort_keys=True).encode()
@@ -453,8 +519,6 @@ def _reconcile(args, config, path, work):
         if lock != local:
             raise ValueError("local theme differs from its lock. Review changes and run fxcss lock")
     extra["configuration_locked"] = lock is not None
-    if path.is_relative_to(profile) or root.is_relative_to(profile):
-        raise ValueError("keep the configuration and source outside the target profile")
     print(f"Profile  {install._printable(picked['name'])}")
     print(f"Theme    {install._printable(theme_id)}")
     if config.repo:

@@ -589,8 +589,11 @@ def materialize(plan, workdir, *, exclude_files=()):
             if NAMED_ENTRY_RE.match(name) and name not in edition["named"]["files"].values():
                 other_entries.add(name)
 
+    excluded = {Path(p).resolve() for p in exclude_files} if exclude_files else ()
+    resolved_source = source_dir.resolve() if excluded else None
+
     def skip(rel, is_dir):
-        if exclude_files and source_dir / rel in exclude_files:
+        if excluded and resolved_source / rel in excluded:
             return True
         if not is_dir and "/" not in rel and Path(rel).name.lower() in ENTRY_NAMES \
                 and edition["kind"] != FRAGMENT:
