@@ -3,8 +3,9 @@ name: PR preview cleanup
 # Deletes preview images for closed pull requests so the ci-previews branch
 # only holds screenshots for open pull requests.
 #
-# Triggered on pushes to the default branch (cleaning up merged PRs right away)
-# and on a weekly schedule (cleaning up PRs closed without merging). Avoids
+# Triggered on pushes to main/master (cleaning up merged PRs right away)
+# and on a weekly schedule (cleaning up PRs closed without merging). If this
+# repository uses another default branch name, add it to branches below. Avoids
 # pull_request_target, which GitHub blocks by default on public repositories.
 
 on:

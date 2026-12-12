@@ -1,8 +1,8 @@
 name: PR preview publish
 
 # Second half of the PR preview. pr-preview.yml runs the pull request's code
-# with no permissions and no secrets; this workflow holds the write access and
-# never runs any code from the pull request.
+# with read-only contents permission and no secrets; this workflow holds the
+# write access and never runs any code from the pull request.
 #
 # Everything arriving in the artifact is treated as untrusted input:
 #   * the PR number is checked against the triggering run's head SHA, so a

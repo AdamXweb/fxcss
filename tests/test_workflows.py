@@ -492,6 +492,35 @@ class WorkflowBehaviorTests(unittest.TestCase):
                     self.assertEqual((work / "compact-diff.png").read_bytes(), b"option crop")
                 self.assertFalse((work / "crops").exists())
 
+    @unittest.skipUnless(shutil.which("bash"), "render step requires bash")
+    def test_readme_previews_render_skips_tweaks_without_variants(self):
+        for with_variants in (False, True):
+            with self.subTest(with_variants=with_variants):
+                work = self.root / f"render-{with_variants}"
+                (work / "crops").mkdir(parents=True)
+                # Pre-existing crop in checkout must not leak onto previews branch.
+                (work / "crops/stale-diff.png").write_bytes(b"stale")
+                stub = (
+                    "fxcss() {\n"
+                    "  if [ \"$1\" = shot ]; then\n"
+                    "    mkdir -p shots\n"
+                    "    : > shots/light-01-window.png\n"
+                    + ("    : > shots/variant-nord.png\n" if with_variants else "")
+                    + "  elif [ \"$1\" = tweaks ]; then\n"
+                    "    mkdir -p crops\n"
+                    "    : > crops/nord-diff.png\n"
+                    "  fi\n"
+                    "}\n"
+                )
+                result = subprocess.run(
+                    [shutil.which("bash"), "-c",
+                     stub + script(self.workflow("readme-previews.yml"), "Render")],
+                    cwd=work, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue((work / "crops").is_dir())
+                self.assertFalse((work / "crops/stale-diff.png").exists())
+                self.assertEqual((work / "crops/nord-diff.png").exists(), with_variants)
+
     def test_startup_failure_does_not_open_a_selector_issue_or_patch(self):
         text = self.workflow("firefox-watch.yml")
         values = {"steps.audit.outcome": "success", "steps.audit.outputs.status": "2",

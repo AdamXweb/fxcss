@@ -3,14 +3,14 @@
 `fxcss init`.
 
 The templates ship inside the package, so a `pipx install fxcss` user gets
-them without ever visiting the repository. Four things are substituted per
-theme, which is exactly the hand-editing that used to trip people up:
+them without ever visiting the repository. Per-theme placeholders are filled in
+automatically, avoiding the hand-editing that used to trip people up:
 
-* the fxcss version pin (a PyPI release), set to the version doing the
-  generating
+* the fxcss version pin (a PyPI release, or a Git commit via `--toolkit-ref`)
 * a bounded filename pattern for optional stylesheet screenshots, including
   variants added after the workflows were generated, next to the standard
   views, their titles and their categories from capture.VIEWS
+* the theme directory when generating for a subfolder (`--subpath`)
 * the showcase URL, taken from the repository's origin remote
 * the PR preview's settings: which optional stylesheets to capture, which
   views to show, the smallest change worth picturing, and the oldest Firefox
@@ -293,9 +293,12 @@ BADGE = ("[![theme previews by fxcss]"
          "(https://github.com/AdamXweb/fxcss)")
 
 
-def next_steps(written, skipped, variant_slugs, watch, showcase, previews=False):
+def next_steps(written, skipped, variant_slugs, watch, showcase, previews=False,
+               preview=None):
     """Human instructions for what was generated. Returned, not printed, so it
     is unit-testable and the CLI owns all output."""
+    cfg = {**PREVIEW_DEFAULTS, **(preview or {})}
+    pr_preview_skipped = any(Path(p).name == "pr-preview.yml" for p in skipped)
     lines = []
     if written:
         lines.append("Wrote:")
@@ -303,8 +306,21 @@ def next_steps(written, skipped, variant_slugs, watch, showcase, previews=False)
     if skipped:
         lines.append("Left alone (already exist; rerun with --force to replace):")
         lines += [f"  {p}" for p in skipped]
-    lines.append("New optional stylesheets are included automatically; variant filenames "
-                 "and PNG headers are validated before publishing.")
+    if pr_preview_skipped:
+        lines.append("Existing pr-preview.yml settings were kept; variant filenames "
+                     "and PNG headers are validated before publishing.")
+    else:
+        variants_cfg = (cfg.get("variants") or "").strip()
+        if variants_cfg.lower() == "all":
+            lines.append("New optional stylesheets are included automatically; variant filenames "
+                         "and PNG headers are validated before publishing.")
+        elif variants_cfg:
+            lines.append(f"PR previews capture only the selected optional stylesheets "
+                         f"({variants_cfg}); variant filenames and PNG headers are "
+                         f"validated before publishing.")
+        else:
+            lines.append("Optional stylesheet captures are disabled in pr-preview.yml "
+                         "(FXCSS_VARIANTS=''); PNG headers are validated before publishing.")
     lines += [
         "",
         "Worth knowing before the first pull request:",
@@ -313,21 +329,34 @@ def next_steps(written, skipped, variant_slugs, watch, showcase, previews=False)
         "  - A first-time contributor's run waits for your 'Approve and run",
         "    workflows' click. That is GitHub policy, not a misconfiguration.",
         "  - Images are published to an orphan ci-previews branch and cleaned up",
-        "    when pull requests merge (and weekly for PRs closed without merging).",
+        "    on pushes to main/master (and weekly for PRs closed without merging).",
         "  - What the preview captures and shows (optional stylesheets, views and",
         "    the smallest change worth picturing) is set at the top of",
         "    pr-preview.yml; edit it there or rerun init with --force.",
-        "  - Each comment opens by saying whether merging drops styling for an",
-        "    older Firefox, back to FXCSS_OLDEST_FIREFOX (default: the current ESR).",
     ]
+    if pr_preview_skipped:
+        lines += [
+            "  - If FXCSS_OLDEST_FIREFOX is set in pr-preview.yml, each comment",
+            "    opens by saying whether merging drops styling for an older Firefox.",
+        ]
+    elif (oldest := (cfg.get("oldest_firefox") or "").strip()):
+        label = "default: the current ESR" if oldest.lower() == "esr" else oldest
+        lines += [
+            "  - Each comment opens by saying whether merging drops styling for an",
+            f"    older Firefox, back to FXCSS_OLDEST_FIREFOX ({label}).",
+        ]
     if watch:
-        lines.append("  - firefox-watch runs Mondays and needs no further setup.")
+        lines += [
+            "  - firefox-watch runs Mondays. Enable 'Allow GitHub Actions to create",
+            "    and approve pull requests' in Settings -> Actions -> General so",
+            "    confident fixes can open PRs.",
+        ]
     if showcase:
         lines.append("  - showcase publishes to a `showcase` branch on each release.")
     if previews:
         lines += [
-            "  - readme-previews renders every view and variant on each change to",
-            "    your default branch and force-pushes them to a `previews` branch,",
+            "  - readme-previews renders every view and variant on pushes to",
+            "    main/master and force-pushes them to a `previews` branch,",
             "    for a README that keeps its own screenshots current. Embed them as",
             "    https://raw.githubusercontent.com/<owner>/<repo>/previews/<view>.png",
         ]

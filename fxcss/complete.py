@@ -40,9 +40,11 @@ def _parser_bits():
          if isinstance(getattr(a, "choices", None), dict)), None)
     if subparsers is None:
         return {}, {}
+    import argparse
     options, helps = {}, {}
     for name, sub in subparsers.choices.items():
         options[name] = sorted({o for action in sub._actions
+                                if action.help is not argparse.SUPPRESS
                                 for o in action.option_strings})
     for action in subparsers._get_subactions():
         helps[action.dest] = action.help or ""
