@@ -550,7 +550,7 @@ def _copy_tree(src, dest, skip):
             return
 
 
-def materialize(plan, workdir):
+def materialize(plan, workdir, *, exclude_files=()):
     """Give a plan the ``<root>/chrome/…`` shape the rest of fxcss reads.
 
     A standard edition is returned where it is -- the real directory, no
@@ -559,7 +559,8 @@ def materialize(plan, workdir):
     same relative places (so @imports and url()s resolve as upstream), a
     generated entry for a fragment, and ``configuration/`` carried across
     when the edition has one. Documentation, VCS metadata and install
-    scripts are left out unless a stylesheet refers to them.
+    scripts are left out unless a stylesheet refers to them. Callers can
+    exclude their own control files when assembling a flat theme.
 
     Returns the theme root. Raises LayoutError when the plan is not "ok".
     """
@@ -589,6 +590,8 @@ def materialize(plan, workdir):
                 other_entries.add(name)
 
     def skip(rel, is_dir):
+        if exclude_files and source_dir / rel in exclude_files:
+            return True
         if not is_dir and "/" not in rel and Path(rel).name.lower() in ENTRY_NAMES \
                 and edition["kind"] != FRAGMENT:
             return True  # copied once under the exact Firefox spelling below

@@ -266,21 +266,31 @@ def _add_overlays(base, names, chrome):
         dest = directory / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(sheet, dest)
-        notes = install._copy_sheet_dependencies(sheet, dest, directory, base, budget)
+        notes = install._copy_sheet_dependencies(sheet, dest, directory, base, budget,
+                                                 require_files=True)
         if notes:
             raise ValueError("cannot copy personal stylesheet dependencies: " + ", ".join(notes))
         imports.append(quote(dest.relative_to(chrome).as_posix()))
     layer_stylesheets(target, imports)
 
 
-def _prepare(config, base, work, root):
-    from . import cli
-    planned = cli._plan_source(root, config, False, work, remote=bool(config.repo), quiet=True)
-    if not planned:
-        raise ValueError("could not select a theme layout")
-    layout, theme = planned
-    repo = layout["repo_root"]
-    facts = fetch.describe(repo, theme, layout)
+def _prepare(config, path, lock_path, work, root):
+    from . import cli, layout
+    base = path.parent
+    if config.path:
+        # The standard layout is copied wholesale. A link must not silently
+        # pull unrelated files into a profile during an unattended apply.
+        for folder, dirs, files in os.walk(root):
+            for name in dirs + files:
+                item = Path(folder) / name
+                if item.is_symlink() and not item.resolve().is_relative_to(base):
+                    raise ValueError(f"theme link points outside the configuration folder: {item}")
+    plan = layout.discover(root, subpath=config.subpath, entry=config.entry, workdir=work / "layout")
+    # When theme.path is ".", a flat theme would otherwise include the lock
+    # in its own checksum on the next run and copy both files into Firefox.
+    theme = layout.materialize(plan, work / "layout", exclude_files=(path, lock_path))
+    repo = plan["repo_root"]
+    facts = fetch.describe(repo, theme, plan)
     if cli._inventory_report(theme, facts, strict=True, force=False, quiet=True) is None:
         raise ValueError("incomplete theme")
     sheets = cli._match_sheets(",".join(config.options), facts)
@@ -292,7 +302,7 @@ def _prepare(config, base, work, root):
     prepared = install.prepare_theme(theme, work / "chrome", sheets, prefs, repo)
     if config.overlays:
         _add_overlays(base, config.overlays, prepared.chrome)
-    extra = {"layout": cli._layout_record(layout), "pref_files": prefs,
+    extra = {"layout": cli._layout_record(plan), "pref_files": prefs,
              "sheet_paths": cli._sheet_paths(sheets, facts), "sheet_ids": cli._sheet_ids(sheets, facts),
              "overlays": config.overlays}
     digests = {}
@@ -433,7 +443,7 @@ def _reconcile(args, config, path, work):
     else:
         remote = None
     root, theme_id, source = _acquire(config, base, work, remote)
-    prepared, extra, digests = _prepare(config, base, work, root)
+    prepared, extra, digests = _prepare(config, path, lock_path, work, root)
     if config.path and (locking or lock is not None):
         snapshot = json.dumps([digests, prepared.block, extra], sort_keys=True).encode()
         local = {"path": config.path, "sha256": hashlib.sha256(snapshot).hexdigest()}

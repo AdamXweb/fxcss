@@ -584,7 +584,7 @@ def _inside(path, root):
         return False
 
 
-def _copy_sheet_dependencies(sheet, dest, chrome, source_root, budget):
+def _copy_sheet_dependencies(sheet, dest, chrome, source_root, budget, *, require_files=False):
     """Bring the local files `sheet` refers to along to `dest`.
 
     `fxcss try` loads an optional sheet where it was unpacked, so its
@@ -597,7 +597,8 @@ def _copy_sheet_dependencies(sheet, dest, chrome, source_root, budget):
     only paths inside the staged chrome/ are written, a file the theme itself
     installed there is never overwritten, and `budget` caps how much one
     install can copy. A reference to a missing file is skipped silently --
-    Firefox ignores it in the preview too. Everything else that cannot be
+    Firefox ignores it in the preview too. Personal dotfile layers request
+    missing-file diagnostics with require_files. Everything else that cannot be
     carried along is returned as a note for the caller to show.
     """
     notes = []
@@ -612,10 +613,12 @@ def _copy_sheet_dependencies(sheet, dest, chrome, source_root, budget):
                 continue
             origin = Path(os.path.normpath(origin_sheet.parent / relative))
             placed = Path(os.path.normpath(placed_sheet.parent / relative))
+            label = _printable(f"{origin_sheet.name}: {target.strip()}")
             if not origin.exists():
+                if require_files:
+                    notes.append(f"{label} (missing file)")
                 continue
             resolved = origin.resolve()
-            label = _printable(f"{origin_sheet.name}: {target.strip()}")
             if not _inside(resolved, source_root):
                 notes.append(f"{label} (outside the theme, not copied)")
                 continue

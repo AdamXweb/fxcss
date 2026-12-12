@@ -127,6 +127,42 @@ class ConfigurationTests(unittest.TestCase):
         self.invoke("rollback", "--yes")
         self.assertIn("color: red", (self.chrome / "userChrome.css").read_text())
 
+    def test_flat_theme_beside_config_does_not_hash_or_install_its_own_lock(self):
+        folder = self.base / "flat"
+        config = write(folder / "my setup.toml", '[theme]\npath="."\n')
+        write(folder / "userChrome.css", '@import "parts/red.css";\n')
+        write(folder / "parts/red.css", "#sidebar { color: red }")
+        self.invoke("lock", config)
+        self.assertIn("current", self.invoke("lock", config))
+        self.invoke("apply", config)
+        self.invoke("apply", config, "--check")
+        self.assertFalse(list(self.chrome.glob("my setup.toml*")))
+        self.assertTrue((self.chrome / "parts/red.css").is_file())
+        write(folder / "parts/red.css", "#sidebar { color: green }")
+        self.assertIn("differs", self.invoke("apply", config, expect=2))
+
+    def test_external_local_theme_link_cannot_be_installed_or_locked(self):
+        nested = self.base / "dotfiles"
+        config = write(nested / "theme.toml", '[theme]\npath="repo"\n')
+        write(nested / "repo/chrome/userChrome.css", "/* base */")
+        link = nested / "repo/chrome/unrelated.css"
+        try:
+            link.symlink_to(self.entry)
+        except OSError:
+            self.skipTest("cannot make symbolic links here")
+        before = snapshot(self.base)
+        for command in ("plan", "lock", "apply"):
+            self.assertIn("outside", self.invoke(command, config, expect=2))
+        self.assertEqual(before, snapshot(self.base))
+
+    def test_missing_nested_personal_stylesheet_is_reported_before_install(self):
+        write(self.file, '[theme]\npath="theme"\n[custom]\nstylesheets=["mine.css"]\n')
+        write(self.base / "mine.css", '@import "inner.css";\n')
+        write(self.base / "inner.css", '@import "not-here.css";\n')
+        before = snapshot(self.profile)
+        self.assertIn("not-here.css", self.invoke("apply", self.file, expect=2))
+        self.assertEqual(before, snapshot(self.profile))
+
     def test_lock_never_overwrites_an_unrelated_file(self):
         write(self.lock, "important")
         self.invoke("lock", self.file, expect=2)

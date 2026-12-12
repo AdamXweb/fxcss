@@ -29,7 +29,11 @@ change. Run `apply` and restart Firefox to see the result.
 | `custom.stylesheets` | Personal CSS files, loaded in order after the theme and its options in `userChrome.css` |
 
 Keep local themes, personal stylesheets and their relative assets under the
-configuration folder. Use forward slashes on every platform. A symlink to
+configuration folder. A missing local import or asset in your personal CSS
+stops the install. Give each local theme its own folder so unrelated dotfiles
+stay out of Firefox. For a flat theme beside the TOML file, use `path = "."`.
+fxcss excludes the configuration and its lock from the installed files.
+Use forward slashes on every platform. A symlink to
 `theme.toml` resolves to its source, so relative files stay together.
 Omitting an optional list selects none. Edit your dotfiles instead of editing
 copies fxcss manages inside the profile.
