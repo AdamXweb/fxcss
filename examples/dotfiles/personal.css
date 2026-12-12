@@ -1,0 +1,4 @@
+/* Keep this choice across theme updates. */
+#urlbar-input {
+  font-size: 14px !important;
+}

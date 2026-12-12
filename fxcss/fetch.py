@@ -583,6 +583,29 @@ def branch_head(owner, name, branch):
     return (data or {}).get("sha") or None
 
 
+def resolve_commit(host, owner, name, ref):
+    """Resolve a branch, tag or abbreviated commit before downloading a lock."""
+    if re.fullmatch(r"[0-9a-fA-F]{40}", ref):
+        return ref.lower()
+    encoded = urllib.parse.quote(ref, safe="")
+    if host == "github.com":
+        sha = branch_head(owner, name, ref)
+        if sha is None and _use_cli_login():
+            sha = branch_head(owner, name, ref)
+        if sha is None and _api(f"/repos/{owner}/{name}") is None:
+            raise not_found(owner, name)
+    elif HOSTS[host] == "gitlab":
+        project = urllib.parse.quote(f"{owner}/{name}", safe="")
+        url = f"https://{host}/api/v4/projects/{project}/repository/commits/{encoded}"
+        sha = (_api_url(url, host) or {}).get("id")
+    else:
+        url = f"https://{host}/api/v1/repos/{owner}/{name}/git/commits/{encoded}"
+        sha = (_api_url(url, host) or {}).get("sha")
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+        raise FetchError(f"could not resolve {ref!r} to a full commit SHA")
+    return sha.lower()
+
+
 def require_commit(sha, ref):
     """Require an immutable Git commit before asserting branch provenance."""
     if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", sha):

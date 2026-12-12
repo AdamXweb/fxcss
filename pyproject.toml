@@ -28,7 +28,8 @@ classifiers = [
 # upgrade --compare, and shot's four panel screen captures. Everything else
 # imports it lazily, so a checkout run without installing, or a --no-deps
 # install, keeps working (with panel captures reported as unsupported).
-dependencies = ["pillow>=10.1"]
+# The dotfiles commands use tomllib on Python 3.11 and later.
+dependencies = ["pillow>=10.1", "tomli>=2; python_version < '3.11'"]
 
 [project.optional-dependencies]
 # Empty on purpose: Pillow used to live here, and `fxcss[images]` must keep

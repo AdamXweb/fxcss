@@ -8,6 +8,10 @@
     fxcss upgrade      fetch a newer version of the theme you installed
     fxcss rollback     put the previous version back
     fxcss profiles     list every Firefox profile and what is themed in it
+    fxcss export       write a portable theme configuration
+    fxcss plan         show what a configuration would change
+    fxcss apply        apply a configuration or check for differences
+    fxcss lock         pin a configuration to an exact revision
     fxcss new          start a theme from a small, working scaffold
     fxcss init         add PR previews and CI checks to your theme repo
     fxcss tweaks       screenshot every install option, into a committable doc
@@ -56,6 +60,10 @@ COMMANDS = {
     "rollback": "put the previous version back",
     "adopt": "take over a theme you installed some other way",
     "uninstall": "remove the theme, restoring what was there before",
+    "export": "save the installed theme and options as TOML",
+    "plan": "show the changes a configuration would make",
+    "apply": "apply a theme configuration or check for changes",
+    "lock": "pin the theme revision for repeatable installs",
     "new": "start a theme from a small, working scaffold",
     "watch": "edit CSS and see it live, no restart",
     "pick": "click any part of the UI to get its CSS selector",
@@ -82,6 +90,9 @@ GROUPS = (
      ("try", "install", "profiles", "upgrade", "rollback", "adopt", "uninstall"),
      (("try", "owner/repo"), ("install", "owner/repo"), ("profiles", ""),
       ("upgrade", ""), ("rollback", ""), ("adopt", "owner/repo"), ("uninstall", ""))),
+    ("Configure Firefox from dotfiles", "Restoring your Firefox setup?",
+     ("export", "plan", "apply", "lock"),
+     (("export", ""), ("plan", "theme.toml"), ("apply", "theme.toml"))),
     ("Build a theme", "Building a theme?",
      ("new", "watch", "pick", "inspect", "lint"),
      (("new", "my-theme"), ("watch", ""), ("pick", ""))),
@@ -174,7 +185,7 @@ def landing_text():
     out.append("")
     for line in style.wrap("Find themes at firefoxcss-store.github.io and r/FirefoxCSS.", indent=2):
         out.append(style.muted(line))
-    for line in style.wrap("Previews and tests use throwaway profiles; install, adopt, "
+    for line in style.wrap("Previews and tests use throwaway profiles; install, apply, adopt, "
                            "upgrade, rollback and uninstall change the real profile "
                            "you choose.", indent=2):
         out.append(style.muted(line))
@@ -564,7 +575,7 @@ def _plan_source(repo_root, args, interactive, workdir, remote=False, quiet=Fals
     return plan, theme_root
 
 
-def _inventory_report(theme_root, facts, strict, force, quiet=False):
+def _inventory_report(theme_root, facts, strict, force, quiet=False, hint=True):
     """Say what loads and what does not; False when `strict` forbids going on."""
     from . import inventory
 
@@ -581,8 +592,9 @@ def _inventory_report(theme_root, facts, strict, force, quiet=False):
               "package, or its\n  own installer's output — rather than a copy of its sources.",
               file=sys.stderr)
         if strict and not force:
-            print("  Nothing was installed. Pass --force to install it as it is.",
-                  file=sys.stderr)
+            if hint:
+                print("  Nothing was installed. Pass --force to install it as it is.",
+                      file=sys.stderr)
             return None
     return found
 
@@ -1832,6 +1844,12 @@ def cmd_install(args):
             for line in checklist.render(items):
                 print(line)
         previous = install.read_manifest(picked["path"])
+        if (previous and (previous.get("overlays") or previous.get("configuration_locked"))
+                and not args.force):
+            print("\n  This profile is managed by a dotfiles configuration with personal "
+                  "stylesheets or a lock.\n  Use fxcss plan and fxcss apply with your "
+                  "TOML file, or pass --force to replace it.", file=sys.stderr)
+            return 2
         if previous:
             _report_additions(install.user_additions(picked["path"], previous))
         print()
@@ -2065,6 +2083,13 @@ def _upgrade(args):
         args.subpath = recorded_layout["subpath"]
     if args.entry is None and recorded_layout.get("entry"):
         args.entry = recorded_layout["entry"]
+    flat_config = ("configuration_locked" in manifest and source.get("kind") == "local"
+                   and recorded_layout.get("kind") != "standard")
+    if manifest.get("overlays") or manifest.get("configuration_locked") or flat_config:
+        print("  This configuration uses personal stylesheets, a lock, or a flat dotfile layout. "
+              "Use fxcss plan and fxcss apply with your TOML file to preserve them.",
+              file=sys.stderr)
+        return 2
 
     # What is there to move to?
     info = None
@@ -3481,6 +3506,9 @@ def build_parser():
     # `fxcss <command> [options] new`.
     sub = ap.add_subparsers(dest="cmd", required=False, metavar="<command>",
                             prog="fxcss", parser_class=argparse.ArgumentParser)
+
+    from . import configuration
+    configuration.add_commands(sub, COMMANDS)
 
     tr = sub.add_parser(
         "try", help="test-drive a theme from GitHub or a folder in a throwaway profile",

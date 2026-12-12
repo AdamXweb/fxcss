@@ -550,7 +550,7 @@ def _copy_tree(src, dest, skip):
             return
 
 
-def materialize(plan, workdir):
+def materialize(plan, workdir, *, exclude_files=(), exclude_unreferenced=()):
     """Give a plan the ``<root>/chrome/…`` shape the rest of fxcss reads.
 
     A standard edition is returned where it is -- the real directory, no
@@ -559,7 +559,8 @@ def materialize(plan, workdir):
     same relative places (so @imports and url()s resolve as upstream), a
     generated entry for a fragment, and ``configuration/`` carried across
     when the edition has one. Documentation, VCS metadata and install
-    scripts are left out unless a stylesheet refers to them.
+    scripts are left out unless a stylesheet refers to them. Callers can
+    exclude their own control files when assembling a flat theme.
 
     Returns the theme root. Raises LayoutError when the plan is not "ok".
     """
@@ -588,12 +589,48 @@ def materialize(plan, workdir):
             if NAMED_ENTRY_RE.match(name) and name not in edition["named"]["files"].values():
                 other_entries.add(name)
 
+    def _exclude_set(paths):
+        resolved, ids = set(), set()
+        for item in paths:
+            p = Path(item).resolve()
+            resolved.add(p)
+            try:
+                st = p.stat()
+                ids.add((st.st_dev, st.st_ino))
+            except OSError:
+                pass
+        return resolved, ids
+
+    excluded_paths, excluded_ids = _exclude_set(exclude_files) if exclude_files else (set(), set())
+    unreferenced_paths, unreferenced_ids = (
+        _exclude_set(exclude_unreferenced) if exclude_unreferenced else (set(), set()))
+    resolved_source = source_dir.resolve() if (excluded_paths or unreferenced_paths) else None
+
+    def _matches_excluded(rel, paths, ids):
+        if not paths:
+            return False
+        candidate = resolved_source / rel
+        if candidate in paths:
+            return True
+        if ids:
+            try:
+                st = candidate.stat()
+                if (st.st_dev, st.st_ino) in ids:
+                    return True
+            except OSError:
+                pass
+        return False
+
     def skip(rel, is_dir):
+        if _matches_excluded(rel, excluded_paths, excluded_ids):
+            return True
         if not is_dir and "/" not in rel and Path(rel).name.lower() in ENTRY_NAMES \
                 and edition["kind"] != FRAGMENT:
             return True  # copied once under the exact Firefox spelling below
         if rel in referenced:
             return False
+        if _matches_excluded(rel, unreferenced_paths, unreferenced_ids):
+            return True
         name = Path(rel).name
         top = Path(rel).parts[0]
         if is_dir:

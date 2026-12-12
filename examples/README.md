@@ -1,5 +1,10 @@
 # Examples
 
+## Restore Firefox from dotfiles
+
+Use the [dotfiles example](dotfiles/) to review and restore a theme, including
+a personal stylesheet, on another machine.
+
 ## Adding CI to your theme
 
 Don't copy workflow files from here — run this from your theme's root instead:
