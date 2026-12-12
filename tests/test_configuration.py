@@ -398,14 +398,21 @@ class ConfigurationTests(unittest.TestCase):
         folder = self.base / "flat-personal"
         config = write(folder / "theme.toml",
                        '[theme]\npath="."\n[custom]\nstylesheets=["personal.css"]\n')
-        write(folder / "userChrome.css", "/* flat */\n")
-        write(folder / "personal.css", "/* personal */\n")
+        write(folder / "userChrome.css", '@import "shared.css";\n')
+        write(folder / "shared.css", "/* theme shared */\n")
+        write(folder / "personal.css", '@import "dep.css";\n@import "shared.css";\n')
+        write(folder / "dep.css", "/* personal dep */\n")
         self.invoke("apply", config)
         self.assertFalse((self.chrome / "personal.css").exists())
+        self.assertFalse((self.chrome / "dep.css").exists())
+        self.assertTrue((self.chrome / "shared.css").is_file())
         self.assertTrue((self.chrome / "fxcss-personal/personal.css").is_file())
+        self.assertTrue((self.chrome / "fxcss-personal/dep.css").is_file())
         self.invoke("apply", config, "--check")
+        # Plain upgrade must refuse flat dotfile installs so theme.toml isn't copied into chrome/.
+        self.assertIn("fxcss apply", self.invoke("upgrade", expect=2))
 
-    def test_renamed_remote_uses_canonical_name_when_ref_omitted(self):
+    def test_renamed_remote_uses_canonical_name_and_stays_stable_when_locked(self):
         write(self.file, '[theme]\nrepository="https://gitlab.com/old/repo"\n')
         commit = "f" * 40
         info = {"owner": "new", "name": "repo", "default_branch": "main",
@@ -417,3 +424,121 @@ class ConfigurationTests(unittest.TestCase):
             res_commit.assert_called_once_with("gitlab.com", "new", "repo", "v1")
             self.assertEqual(download.call_args.args[:3], ("new", "repo", commit))
             self.invoke("apply", self.file, "--check")
+            self.invoke("lock", self.file)
+            # Switching from unlocked to locked changes only the lock state, not the theme owner/name.
+            diff = self.invoke("plan", self.file)
+            self.assertIn("~ lock: off -> on", diff)
+            self.assertNotIn("~ theme:", diff)
+            self.invoke("apply", self.file)
+            self.invoke("apply", self.file, "--check")
+
+    def test_mangled_source_or_adopted_manifest_exits_two_on_check(self):
+        self.invoke("apply", self.file)
+        manifest = self.chrome / install.MANIFEST_NAME
+        raw = manifest.read_text()
+        for bad in (raw.replace('"local"', '123'),
+                    raw[:-2] + ', "adopted": {"differing": 5}}\n'):
+            write(manifest, bad)
+            self.invoke("apply", self.file, "--check", expect=2)
+
+    def test_symlink_into_profile_inside_config_folder_is_rejected(self):
+        nested = self.base / "dots"
+        config = write(nested / "theme.toml", '[theme]\npath="theme"\n')
+        write(nested / "theme/chrome/userChrome.css", "/* base */\n")
+        prof = nested / "profile"
+        write(prof / "prefs.js", "/* profile marker */")
+        write(prof / "chrome/secret.css", "/* secret */")
+        try:
+            (nested / "theme/chrome/fromprofile").symlink_to(prof / "chrome")
+        except OSError:
+            self.skipTest("cannot make symbolic links here")
+        with mock.patch.object(install, "discover_profiles",
+                               return_value=[{"name": "work", "path": prof, "default": True}]):
+            self.assertIn("target profile", self.invoke("plan", config, expect=2))
+
+    def test_benign_in_base_symlinks_and_pruned_dirs_are_allowed(self):
+        nested = self.base / "dots-ok"
+        config = write(nested / "theme.toml", '[theme]\npath="repo"\n')
+        write(nested / "repo/chrome/userChrome.css", "/* base */\n")
+        write(nested / "shared/part.css", "/* part */\n")
+        write(nested / "repo/node_modules/.bin/tool", "")
+        try:
+            (nested / "repo/chrome/a").symlink_to(nested / "shared")
+            (nested / "repo/chrome/b").symlink_to(nested / "shared")
+            (nested / "repo/node_modules/.bin/outside").symlink_to(self.entry)
+        except OSError:
+            self.skipTest("cannot make symbolic links here")
+        self.invoke("apply", config)
+        self.assertTrue((self.chrome / "a/part.css").is_file())
+        self.assertTrue((self.chrome / "b/part.css").is_file())
+
+    def test_private_github_repo_missing_auth_raises_not_found_hint(self):
+        with mock.patch.object(fetch, "_token", return_value=(None, None)), \
+                mock.patch.object(fetch, "_api", return_value=None), \
+                mock.patch.object(fetch, "_use_cli_login", return_value=False):
+            with self.assertRaises(fetch.FetchError) as ctx:
+                fetch.resolve_commit("github.com", "u", "private", "v1")
+            self.assertIn("gh auth login", str(ctx.exception))
+
+    def test_profile_hint_rewrite_and_ds_store_and_user_js_eof_newline(self):
+        with mock.patch.object(install, "discover_profiles", return_value=[
+                {"name": "dup-prof", "path": self.base / "p1", "default": False},
+                {"name": "Dup-Prof", "path": self.base / "p2", "default": False}]):
+            err = self.invoke("plan", self.file, "--profile", "dup-prof", expect=2)
+            self.assertIn("fxcss profiles shows them", err)
+            self.assertNotIn("fxcss install fxcss profiles", err)
+        write(self.chrome / ".DS_Store", "litter")
+        self.invoke("apply", self.file)
+        user_js = self.profile / "user.js"
+        write(user_js, install.read_prefs(user_js).rstrip("\n"))
+        write(self.file, '[theme]\npath="theme"\nprefs=["prefs.js"]\n')
+        self.invoke("apply", self.file)
+        self.assertIn("example.pref", install.read_prefs(user_js))
+
+    def test_plain_install_protects_locked_or_overlay_profile_without_force(self):
+        write(self.base / "personal.css", "/* mine */\n")
+        write(self.file, '[theme]\npath="theme"\n[custom]\nstylesheets=["personal.css"]\n')
+        self.invoke("apply", self.file)
+        self.assertIn("--force", self.invoke("install", self.theme, "--yes", expect=2))
+        self.assertTrue((self.chrome / "fxcss-personal/personal.css").is_file())
+        self.invoke("install", self.theme, "--yes", "--force")
+
+    def test_export_reports_lock_hint_and_migration_reports_tracking_change(self):
+        source = {"kind": "github", "host": "github.com", "owner": "u", "name": "r",
+                  "ref": "v1", "ref_kind": "release", "resolved": "v1", "path": None}
+        extra = {"layout": {"kind": "standard", "subpath": None, "entry": None},
+                 "pref_files": [], "sheet_paths": {}, "sheet_ids": []}
+        install.install_theme(self.theme, self.profile, "u/r@v1", source=source, extra=extra)
+        exported = self.base / "migrated.toml"
+        self.invoke("export", "--out", exported)
+        with mock.patch.object(fetch, "branch_head", return_value="a" * 40), \
+                mock.patch.object(fetch, "download", return_value=self.theme):
+            diff = self.invoke("plan", exported)
+            self.assertIn("~ tracking: release -> explicit", diff)
+        write(self.file, '[theme]\npath="theme"\noptions=["./custom/blue.css"]\n')
+        self.invoke("lock", self.file)
+        self.invoke("apply", self.file)
+        out, err = io.StringIO(), io.StringIO()
+        exported_locked = self.base / "locked-export.toml"
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                mock.patch.dict(os.environ, {"CI": "1", "NO_COLOR": "1"}):
+            code = cli.main(["export", "--out", str(exported_locked)])
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertIn('options = ["custom/blue.css"]', exported_locked.read_text())
+        self.assertIn("fxcss lock", err.getvalue())
+
+    def test_case_insensitive_config_exclusion_and_profile_overlap(self):
+        folder = self.base / "flat-case"
+        config = write(folder / "theme.toml", '[theme]\npath="."\n')
+        write(folder / "userChrome.css", "/* flat */\n")
+        upper = folder / "THEME.toml"
+        if not upper.exists():
+            self.skipTest("filesystem is case-sensitive")
+        self.invoke("apply", upper)
+        self.assertFalse((self.chrome / "theme.toml").exists())
+        self.assertFalse((self.chrome / "THEME.toml").exists())
+        inside_cfg = write(self.profile / "cfg/theme.toml", '[theme]\npath="."\n')
+        write(self.profile / "cfg/userChrome.css", "/* flat */\n")
+        upper_profile = self.profile.parent / self.profile.name.upper()
+        self.assertIn("outside the target profile",
+                      self.invoke("plan", inside_cfg, "--profile", upper_profile, expect=2))

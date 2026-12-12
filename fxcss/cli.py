@@ -1844,6 +1844,12 @@ def cmd_install(args):
             for line in checklist.render(items):
                 print(line)
         previous = install.read_manifest(picked["path"])
+        if (previous and (previous.get("overlays") or previous.get("configuration_locked"))
+                and not args.force):
+            print("\n  This profile is managed by a dotfiles configuration with personal "
+                  "stylesheets or a lock.\n  Use fxcss plan and fxcss apply with your "
+                  "TOML file, or pass --force to replace it.", file=sys.stderr)
+            return 2
         if previous:
             _report_additions(install.user_additions(picked["path"], previous))
         print()
@@ -2077,8 +2083,10 @@ def _upgrade(args):
         args.subpath = recorded_layout["subpath"]
     if args.entry is None and recorded_layout.get("entry"):
         args.entry = recorded_layout["entry"]
-    if manifest.get("overlays") or manifest.get("configuration_locked"):
-        print("  This configuration uses personal stylesheets or a lock. "
+    flat_config = ("configuration_locked" in manifest and source.get("kind") == "local"
+                   and recorded_layout.get("kind") != "standard")
+    if manifest.get("overlays") or manifest.get("configuration_locked") or flat_config:
+        print("  This configuration uses personal stylesheets, a lock, or a flat dotfile layout. "
               "Use fxcss plan and fxcss apply with your TOML file to preserve them.",
               file=sys.stderr)
         return 2

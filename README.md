@@ -815,6 +815,9 @@ paths, preference values and browsing data stay on this machine. Keep personal
 stylesheets alongside the file yourself. Export references them by relative
 path and leaves unrelated changes in your profile alone. For a local theme,
 export beside its directory so the relative path works on another machine.
+Applying an exported file to a profile originally set up with `fxcss install`
+updates its manifest to record the pinned commit and tracking state on the
+first apply.
 
 ### fxcss lock
 

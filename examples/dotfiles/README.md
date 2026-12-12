@@ -5,10 +5,12 @@ then close it. From this folder, run these commands in a shell or PowerShell.
 
 ```sh
 fxcss profiles
-fxcss lock theme.toml
 fxcss plan theme.toml
 fxcss apply theme.toml
 ```
+
+Run `fxcss lock theme.toml` once when creating or intentionally updating your
+dotfiles, and commit the generated `theme.toml.lock` alongside `theme.toml`.
 
 The example selects WhiteSur, its Nord colours and compact tabs. It loads
 [`personal.css`](personal.css) last to set the address bar font size.
@@ -43,7 +45,10 @@ copies fxcss manages inside the profile.
 Commit the configuration, your CSS and the generated lockfile. Run `lock`
 when intentionally refreshing the pin. Running it on every machine setup
 would resolve a moving branch again. For a local theme, refresh its checksum
-after changing any of the selected files, including personal CSS.
+after changing any of the selected files, including personal CSS. If you share
+a locked local theme across Windows and macOS or Linux via Git, add
+`*.css text eol=lf` and `*.js text eol=lf` to `.gitattributes` so line-ending
+conversion does not change the file checksums.
 
 For Bash or Zsh on Linux and macOS, add this to your setup script after fxcss
 and Firefox are installed. Adjust the location and profile name to match yours.
