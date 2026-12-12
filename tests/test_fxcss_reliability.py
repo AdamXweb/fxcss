@@ -83,7 +83,7 @@ class Reliability(unittest.TestCase):
         self.assertIn("symbolic link", self.log.getvalue())
         self.assertFalse(self.active.parent.exists())
         self.assertTrue(self.prefs.is_symlink(), "user.js was detached from its target")
-        self.assertEqual(self.prefs.resolve(), target)
+        self.assertTrue(self.prefs.samefile(target))
         self.assertEqual(target.read_text(), 'user_pref("x", 1);\n')
 
     def test_linked_original_chrome_survives(self):
@@ -93,7 +93,8 @@ class Reliability(unittest.TestCase):
         self.assertIn("symbolic link", self.log.getvalue())
         self.assertFalse(self.prefs.exists())
         self.assertTrue(self.active.parent.is_symlink(), "original chrome/ link was not restored")
-        self.assertEqual(self.active.resolve(), original)
+        self.assertTrue(self.active.samefile(original))
+        self.assertEqual(original.read_bytes(), b"/* personal */")
 
     def test_rollback_to_adoption_clears_new_prefs(self):
         original = b'user_pref("mine", true);\r\n'
