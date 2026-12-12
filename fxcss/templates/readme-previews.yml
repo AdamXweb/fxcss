@@ -70,17 +70,13 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf shots crops
+          # Keep crops/ present even without optional sheets so Publish's `find shots crops` succeeds.
           mkdir -p crops
           fxcss shot --theme . --out shots --variants all
-          # Also the before/after crops: same captures, cropped to the region
-          # each stylesheet changes, which is what makes an option legible.
-          # Themes with no optional stylesheets produce no variant-*.png files.
-          for variant in shots/variant-*.png; do
-            if [ -f "$variant" ]; then
-              fxcss tweaks --theme . --out crops
-              break
-            fi
-          done
+          # Also the before/after crops when the theme ships optional stylesheets.
+          if ls shots/variant-*.png >/dev/null 2>&1; then
+            fxcss tweaks --theme . --out crops
+          fi
 
       - name: Publish to previews branch
         run: |

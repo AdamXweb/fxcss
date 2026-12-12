@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fxcss"
-description = "Try, install, live-reload, inspect and screenshot-test Firefox userChrome.css themes"
+description = "Try, install, live-reload and test Firefox userChrome.css themes"
 dynamic = ["version"]
 readme = "README.md"
 requires-python = ">=3.9"

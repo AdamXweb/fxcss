@@ -1179,31 +1179,16 @@ class ReadmePreviewsTemplateTests(unittest.TestCase):
 
 
 class DocsAndCliConsistencyTests(unittest.TestCase):
-    def test_next_steps_respects_preview_settings_and_skipped_workflow(self):
+    def test_next_steps_mentions_watch_pr_setting_and_main_master_triggers(self):
         from fxcss.scaffold import next_steps
-        disabled = next_steps([], [], [], False, False, False,
-                              preview={"variants": "", "oldest_firefox": ""})
-        self.assertNotIn("New optional stylesheets are included automatically", disabled)
-        self.assertNotIn("FXCSS_OLDEST_FIREFOX", disabled)
-        all_upper = next_steps([], [], [], False, False, False,
-                               preview={"variants": "ALL", "oldest_firefox": "esr"})
-        self.assertIn("New optional stylesheets are included automatically", all_upper)
-        self.assertIn("default: the current ESR", all_upper)
-        pinned = next_steps([], [], [], True, False, False,
-                            preview={"variants": "compact", "oldest_firefox": "140"})
-        self.assertIn("compact", pinned)
-        self.assertIn("FXCSS_OLDEST_FIREFOX (140)", pinned)
-        self.assertIn("Allow GitHub Actions to create", pinned)
-        skipped = next_steps(
-            [], [Path(".github/workflows/pr-preview.yml")], [], False, False, False,
-            preview={"variants": "", "oldest_firefox": "140"})
-        self.assertIn("Existing pr-preview.yml settings were kept", skipped)
-        self.assertNotIn("Optional stylesheet captures are disabled", skipped)
-        self.assertNotIn("FXCSS_OLDEST_FIREFOX (140)", skipped)
+        text = next_steps([], [], [], True, False, True)
+        self.assertIn("FXCSS_VARIANTS", text)
+        self.assertIn("FXCSS_OLDEST_FIREFOX", text)
+        self.assertIn("main/master", text)
+        self.assertIn("Allow GitHub Actions to create", text)
 
-    def test_readme_commands_table_and_cli_help_consistency(self):
+    def test_every_cli_option_has_help_and_compare_hides_firefox(self):
         import argparse
-        import re
         from fxcss import cli, complete
         parser = cli.build_parser()
         sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
@@ -1211,20 +1196,27 @@ class DocsAndCliConsistencyTests(unittest.TestCase):
             for action in sp._actions:
                 if action.option_strings:
                     self.assertIsNotNone(action.help, f"{name} {action.option_strings} missing help")
-        # compare still accepts --firefox for backwards compatibility, but hides it from help and completion.
         ns = parser.parse_args(["compare", "--base", "a", "--head", "b", "--out", "c", "--firefox", "stable"])
         self.assertEqual(ns.firefox, "stable")
         self.assertNotIn("--firefox", sub.choices["compare"].format_help())
         opts, _ = complete._parser_bits()
         self.assertNotIn("--firefox", opts["compare"])
+
+    def test_readme_commands_table_matches_cli_subcommands(self):
+        import argparse
+        import re
+        from fxcss import cli
+        parser = cli.build_parser()
+        sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
         readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
         section = re.search(r"## Commands\n(.*?)\n## ", readme, re.S)
         self.assertIsNotNone(section)
         listed = set(re.findall(r"\[`([a-z]+)`\]\(#fxcss-[a-z]+\)", section.group(1)))
         self.assertEqual(listed, set(sub.choices.keys()))
 
-    def test_flat_theme_active_custom_sheet_excluded_from_shot_and_tweaks_variants(self):
+    def test_available_variant_sheets_consistent_across_layouts(self):
         from fxcss import cli, layout
+        # Flat at root with active custom sheet: not rediscovered as optional.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "userChrome.css").write_text('@import "custom/base.css";\n', encoding="utf-8")
@@ -1233,7 +1225,17 @@ class DocsAndCliConsistencyTests(unittest.TestCase):
             theme, plan = layout.standard_root(root, with_plan=True)
             self.assertEqual(cli._available_variant_sheets(theme, plan), {})
 
-        # Nested theme with repo-root optional sheet: discovered consistently.
+        # Flat in subfolder with repo-root optional sheet: root sheet discovered.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir()
+            (root / "src" / "userChrome.css").write_text("#nav-bar {}\n", encoding="utf-8")
+            (root / "custom").mkdir()
+            (root / "custom" / "nord.css").write_text("#nav-bar { color: blue; }\n", encoding="utf-8")
+            theme, plan = layout.standard_root(root, with_plan=True)
+            self.assertIn("nord", cli._available_variant_sheets(theme, plan))
+
+        # Nested standard with repo-root optional sheet: root sheet discovered.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "firefox" / "chrome").mkdir(parents=True)
@@ -1242,6 +1244,18 @@ class DocsAndCliConsistencyTests(unittest.TestCase):
             (root / "custom" / "nord.css").write_text("#nav-bar { color: blue; }\n", encoding="utf-8")
             theme, plan = layout.standard_root(root, with_plan=True)
             self.assertIn("nord", cli._available_variant_sheets(theme, plan))
+
+        # Content-only at root with duplicate stems in custom/ and extras/: no extra repo-root duplicates.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "userContent.css").write_text("body { color: red; }\n", encoding="utf-8")
+            (root / "custom").mkdir()
+            (root / "custom" / "nord.css").write_text("body { color: blue; }\n", encoding="utf-8")
+            (root / "extras").mkdir()
+            (root / "extras" / "nord.css").write_text("body { color: green; }\n", encoding="utf-8")
+            theme, plan = layout.standard_root(root, with_plan=True)
+            self.assertEqual(set(cli._available_variant_sheets(theme, plan)),
+                             {"chrome-custom-nord", "chrome-extras-nord"})
 
 
 class ProfileKindTests(unittest.TestCase):

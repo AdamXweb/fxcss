@@ -2576,23 +2576,11 @@ def cmd_new(args):
 
 
 def _available_variant_sheets(theme, plan=None):
-    """Discover optional stylesheets consistently for both `shot` and `tweaks`.
-
-    Nested themes (e.g. firefox/chrome/userChrome.css + repo-root custom/nord.css)
-    may keep optional sheets at the repository root alongside the theme folder.
-    Flat themes already had their repository root materialized into theme/chrome/,
-    so re-scanning repo_root would rediscover active sheets as optional.
-    """
+    """Discover optional sheets consistently for `shot` and `tweaks`."""
     available = core.find_variant_sheets(theme)
-    repo_root = Path(plan["repo_root"]).resolve() if plan else theme
-    if repo_root != theme and (plan or {}).get("kind") != "flat":
-        from . import inventory
-        chrome = theme / "chrome"
-        active_rel = set(inventory.scan(chrome).get("sheets") or ())
-        for slug, sheet in core.find_variant_sheets(repo_root).items():
-            rel = sheet.relative_to(repo_root).as_posix()
-            if rel not in active_rel:
-                available.setdefault(slug, sheet)
+    if plan and (plan.get("selected") or {}).get("subpath"):
+        for slug, sheet in core.find_variant_sheets(Path(plan["repo_root"]).resolve()).items():
+            available.setdefault(slug, sheet)
     return available
 
 
@@ -2612,8 +2600,9 @@ def cmd_tweaks(args):
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if not available:
-        print("This theme ships no optional stylesheets (looked in custom/, "
-              "optional/, options/, extras/, tweaks/, variants/, presets/), "
+        from . import inventory
+        dirs = ", ".join(f"{d}/" for d in inventory.OPTION_DIRS)
+        print(f"This theme ships no optional stylesheets (looked in {dirs}), "
               "so there is nothing to document.", file=sys.stderr)
         return 2
     variants = {slug: [path] for slug, path in available.items()}
@@ -2735,7 +2724,7 @@ def cmd_init(args):
     # under the title like every other command's output, headings in bold.
     print()
     for line in scaffold.next_steps(written, skipped, slugs, args.watch, args.showcase,
-                                    args.previews, preview=preview).splitlines():
+                                    args.previews).splitlines():
         if line.endswith(":") and not line.startswith(" "):
             head, _, note = line[:-1].partition(" (")
             print(style.heading_line(head, note.rstrip(")") or None))
@@ -3440,10 +3429,8 @@ def build_parser():
     ins = sub.add_parser(
         "install", help="install a theme into your real Firefox profile",
         epilog="The profile's existing chrome/ is backed up first, and a "
-               "manifest records every file written, so `fxcss uninstall` can "
-               "remove managed files cleanly (retaining any local edits or "
-               "added files, and restoring the backup when nothing needs to be "
-               "kept). Before 0.13, `install` was an alias for `try`.")
+               "manifest records every file written, so `fxcss uninstall` "
+               "can undo it. Before 0.13, `install` was an alias for `try`.")
     ins.add_argument("repo", nargs="?", default=None,
                      help="owner/name, a github.com URL, or a local theme directory")
     ins.add_argument("--ref", default=None, help="tag, branch or commit to fetch")
@@ -3697,10 +3684,11 @@ def build_parser():
     s.add_argument("--toolbar", default=None, metavar="SPEC",
                    help="arrangement for the toolbar view, e.g. "
                         "'new-tab-button>nav-bar, -downloads-button'")
+    from . import inventory
+    opt_dirs = ", ".join(f"{d}/" for d in inventory.OPTION_DIRS[1:])
     s.add_argument("--variants", default=None, metavar="all|NAME[,NAME]",
-                   help="also capture one view per optional stylesheet from "
-                        "the theme's custom/ (or optional/, options/, extras/, "
-                        "tweaks/, variants/, presets/) folder")
+                   help=f"also capture one view per optional stylesheet from "
+                        f"the theme's {inventory.OPTION_DIRS[0]}/ (or {opt_dirs}) folder")
     s.add_argument("--with", dest="with_sheets", default=None, metavar="NAME[,NAME]",
                    help="enable optional stylesheets for the entire capture "
                         "session (applying native import slots for both chrome "
@@ -3715,7 +3703,7 @@ def build_parser():
     s.set_defaults(func=cmd_shot)
 
     c = sub.add_parser("compare", help="diff two screenshot sets")
-    # Retained as a hidden compatibility flag for scripts that pass --firefox to both shot and compare.
+    # Hidden compat flag; ignored by compare.
     c.add_argument("--firefox", default=None, help=argparse.SUPPRESS)
     c.add_argument("--base", type=Path, required=True,
                    help="a directory of captures from `fxcss shot`")

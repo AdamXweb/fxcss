@@ -25,11 +25,10 @@ read them before generating anything.
 
 `fxcss new my-theme` scaffolds a small, complete `userChrome.css` starting
 point. It ships inside the package (`fxcss/templates/starter/`), and this
-repo's CI renders that exact tree on macOS, Windows, Linux and Linux ESR on
-pull requests and pushes to `main` (skipping README-only edits) — an unchanged
-theme must render identically three times, and an obvious CSS change must be
-detected. Its `custom/accent-red.css` exists so variant capture is exercised
-too.
+repo's CI renders that exact tree on macOS, Windows, Linux and Linux ESR —
+an unchanged theme must render identically in three consecutive runs, and an
+obvious CSS change must be detected. Its `custom/accent-red.css` exists so
+variant capture is exercised too.
 
 ## Writing your own checks
 

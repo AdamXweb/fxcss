@@ -130,9 +130,7 @@ Releases are preferred over branch tips, since that is what the author blessed;
 SHA. A browser URL for a branch or folder
 (`https://github.com/owner/theme/tree/photon-style/themes/one`) is read as
 meaning that branch and that folder, and the branch is then *tracked* rather
-than pinned. `--with name,name` enables the theme's optional stylesheets —
-filling reachable missing native `@import` slots for both `userChrome.css` and
-`userContent.css` in 0.29.0 or later, or loading after the base theme — so
+than pinned. `--with name,name` enables the theme's optional stylesheets so
 you can see a variant without hunting through install flags. `--prefs user.js`
 loads the file's `user_pref(...)` declarations into the throwaway profile.
 You can name a shipped preference file by its repository-relative path, even
@@ -396,13 +394,12 @@ The install is what a theme's install script does, done carefully:
 
 - the complete replacement is prepared before your existing `chrome/` moves
   to a timestamped `chrome.backup-*` sibling; a failed swap restores it;
-- any `--with` optional sheets go into a reachable native `@import` slot when
-  that target file is not already shipped (0.29.0 or later), or load after the
-  base theme through an import-only wrapper; the local files each sheet refers
-  to (nested `@import`s, images, fonts) come along to the same relative place,
-  so it looks as it did in `fxcss try`. Files outside the theme, or where the
-  theme already installed a different file, are not copied, and the install
-  says so;
+- any `--with` optional sheets go into a reachable native `@import` slot (when
+  not already shipped, in 0.29.0 or later), or load after the base theme
+  through an import-only wrapper; the local files each sheet refers to (nested
+  `@import`s, images, fonts) come along to the same relative place, so it looks
+  as it did in `fxcss try`. Files outside the theme, or where the theme already
+  installed a different file, are not copied, and the install says so;
 - `toolkit.legacyUserProfileCustomizations.stylesheets` is enabled in
   `user.js` — inside a clearly marked block, so it can be removed cleanly —
   together with any `configuration/user.js` the theme ships, whose pref names
@@ -426,11 +423,10 @@ can show you where a missing semicolon belongs.
 When several options have the same name, select their repository paths, for
 example `--with custom/tabs.css,optional/tabs.css`. Each retains its identity
 through upgrades. Options loaded after the base get separate dependency trees
-when combined. If two selected files claim the same missing native import slot
-(0.29.0 or later), or if the chosen destination (such as `chrome/custom/<name>`)
-already holds different contents, installation refuses before changing the
-profile, including with `--force`. Pass `--yes` to skip the confirmation prompt
-on `install`, `uninstall`, `upgrade`, `adopt` or `rollback`.
+when combined. If two selected files claim the same native import slot, or if
+the chosen destination (such as `chrome/custom/<name>`) already holds different
+contents, installation refuses before changing the profile, including with
+`--force`.
 
 Tracked branches are downloaded at the resolved commit SHA, and adoption
 compares that exact tree. If the full SHA cannot be read, fxcss stops instead
@@ -664,7 +660,7 @@ this is the piece you point yours at.
 `--keep N` (default `3`; values below `1` keep `1`) prunes older `upgrade`
 backups after installing; the original pre-fxcss `chrome/` backup is never
 pruned, and neither is any `chrome.backup-*` folder that holds no fxcss install
-record. Pass `--no-colour` for plain output.
+record.
 
 The layout selected at install time (`--subpath`, `--entry`) is recorded and
 reused, so a theme taken from `2.WithTST/` is upgraded from `2.WithTST/` and
@@ -735,8 +731,8 @@ pref block out with it.
 That original is the reason upgrades chain rather than stack blindly. After
 five upgrades the newest backup holds *the theme*, not your files, so the
 manifest carries the original's name forward and `fxcss uninstall` still
-restores what you had before you ever ran fxcss. Backup pruning is controlled
-by `fxcss upgrade --keep N` (default `3`); the original backup is never pruned.
+restores what you had before you ever ran fxcss (see
+[`upgrade --keep`](#fxcss-upgrade) for backup pruning).
 
 ### fxcss uninstall
 
@@ -840,8 +836,7 @@ Click it and your terminal prints everything you need:
 
 That last section is the useful part: not just what the element is, but which of
 your files already style it, with line numbers. Keep clicking to pick more; Esc
-in the browser or Ctrl-C in the terminal stops. Pass `--dark` to start in dark
-mode or `--native-menus=false` to make right-click menus XUL.
+in the browser or Ctrl-C in the terminal stops.
 
 ### fxcss lint
 
@@ -994,7 +989,7 @@ operating systems separate. `--firefox beta` overrides the list for one run.
 | Setting or option | Behavior |
 | --- | --- |
 | `strict` / `--strict` | Fail on actionable selector findings; `--no-strict` makes them advisory. |
-| `strict_vars` / `--strict-vars` | Also fail on dead custom property overrides and (in 0.29.0 or later, when `omni.ja` is available) undefined browser-chrome reads without a fallback; web-domain / `userContent.css`-only reads and deliberate `/* fxcss-keep */` lines remain exempt. `--no-strict-vars` makes them advisory. |
+| `strict_vars` / `--strict-vars` | Also fail on dead custom property overrides and (0.29.0 or later, with `omni.ja`) undefined browser-chrome reads without a fallback; `--no-strict-vars` makes them advisory. |
 | `max_changed_percent` / `--max-changed-percent` | Fail when any view exceeds this percentage, or a new view has no baseline. Set the saved value to `null` for advisory pixel differences. Missing baseline views always need attention. Standard views a newer fxcss captures that an older baseline lacks are listed as not compared, never failed; `--update-baseline` adds them. |
 | `min_changed_percent` / `--min-changed-percent` | List a view whose change is smaller than this percentage in the report without picturing it or counting it as changed. Must not exceed `max_changed_percent`. |
 | `views` / `--views` | Compare only views matching these patterns, such as `["light-*", "variant-*"]` or `--views 'light-*,variant-*'`. Every view is still captured and checked for coverage. A pattern that matches no view is a configuration error. |
@@ -1027,10 +1022,9 @@ audio tab indicators, container tabs, an overflowing tab strip, a private window
 compact density, the sidebar, right-to-left chrome, and customize mode. It also
 captures the surfaces no window view shows, in light and dark: hovered toolbar
 buttons, the search engine button and its menu, the app menu, extensions and
-account panels, Settings, the Add-ons Manager (0.29.0 or later), the window
-without focus, and the address bar's results. Sidebars, Customize mode and
-vertical tabs are captured in both light and dark (dark variants in 0.29.0 or
-later).
+account panels, Settings, the Add-ons Manager, the window without focus, and
+the address bar's results. Sidebars, Customize mode and vertical tabs are
+captured in both light and dark.
 
 Audio views set Firefox's playing and muted tab attributes directly. They test
 the appearance of those indicators without requiring a sound device or playing
@@ -1050,23 +1044,19 @@ other. This is the directory to publish from if you want plain screenshots —
 
 ```bash
 fxcss shot --out shots --variants all
-fxcss shot --out shots --with theme-nord --views 'light-*,dark-*'  # 0.29.0 or later
+fxcss shot --out shots --with theme-nord --views 'light-*,dark-*'
 ```
 
 `--with` (0.29.0 or later) enables one or more optional stylesheets for the
-entire capture session, honouring reachable missing native `@import` slots for
-both `userChrome.css` and `userContent.css` in the same cascade order as
+entire capture session, honouring reachable native `@import` slots for both
+`userChrome.css` and `userContent.css` in the same cascade order as
 `fxcss install`.
 
-`--views` (0.29.0 or later) captures only views whose names match the
-comma-separated `*`/`?` patterns, skipping unselected views and their dedicated
-Firefox sessions. Only matching PNGs in `--out` are replaced; `layout.json` is
-always merged, and `capture-coverage.json` merges prior entries only when the
-fxcss version, Firefox version, OS, device-pixel ratio and window dimensions
-match. Unlike `check --views` (which still captures and validates every view),
-a fresh `shot --views` directory is a partial capture rather than a full
-`check` baseline; refreshing selected views into an existing compatible full
-directory preserves the unselected coverage.
+`--views` (0.29.0 or later) captures only matching views, skipping unselected
+dedicated sessions and replacing only matching PNGs in `--out`. A fresh
+`--views` directory is a partial capture rather than a full `check` baseline;
+refreshing selected views into an existing compatible capture preserves the
+unselected coverage.
 
 `--variants` also captures one view per optional stylesheet the theme
 ships (`custom/`, `optional/`, `variants/`…), each loaded on its own and removed
@@ -1090,10 +1080,8 @@ refresh the baseline with `--update-baseline`.
 states people actually use rather than one idle window: light and dark, the
 focused address bar, find bar, modal dialog, audio and muted tabs, container
 tabs, an overflowing tab strip, a private window, compact density,
-right-to-left chrome, Customize mode, Settings and the Add-ons Manager (0.29.0
-or later) — plus three states a theme is most likely to have never been tested
-in (with Bookmarks sidebar, History sidebar, Customize mode and Vertical tabs
-also captured in dark mode in 0.29.0 or later):
+right-to-left chrome, Customize mode, Settings and the Add-ons Manager — and
+three that a theme is most likely to have never been tested in:
 
 - **Sidebar — bookmarks and history.** Both panels, with their trees expanded,
   because a fresh profile shows them collapsed and a collapsed panel has almost
@@ -1140,7 +1128,7 @@ restyled tab strip, say — leaves it alone:
 | `*-09-extensions-panel` | Panels | The extensions panel |
 | `*-10-account-panel` | Panels | The account panel |
 | `*-11-settings` | Settings | `about:preferences`, styled by `userContent.css` |
-| `*-14-addons` | Settings | `about:addons` (Add-ons Manager), styled by `userContent.css` (0.29.0 or later) |
+| `*-14-addons` | Settings | `about:addons` (Add-ons Manager), styled by `userContent.css` |
 
 Panels are separate OS windows that Marionette cannot see, so these four are
 taken with a screen capture of the panel's area. That briefly brings the
@@ -1256,11 +1244,11 @@ against capture names. The standard names are `light-` or `dark-` followed by
 `01-window`, `02-urlbar`, `03-findbar`, `04-dialog`, `05-toolbar-hover`,
 `06-search-engine`, `07-search-menu`, `08-app-menu`, `09-extensions-panel`,
 `10-account-panel`, `11-settings`, `12-unfocused`, `13-urlbar-results` or
-`14-addons` (0.29.0 or later); `extra-04-audio`,
+`14-addons`; `extra-04-audio`,
 `extra-05-muted`, `extra-06-containers`, `extra-07-many-tabs`,
 `extra-08-private`, `extra-09-compact`, `extra-10-sidebar-bookmarks`,
 `extra-11-sidebar-history`, `extra-12-rtl`, `extra-13-customize`,
-`extra-14-vertical-tabs`, `extra-15-toolbar`, and (0.29.0 or later)
+`extra-14-vertical-tabs`, `extra-15-toolbar`,
 `extra-16-sidebar-bookmarks-dark`, `extra-17-sidebar-history-dark`,
 `extra-18-customize-dark` and `extra-19-vertical-tabs-dark`; and `variant-<name>` for each
 optional stylesheet. A pattern that matches nothing is an error, so a typo
@@ -1466,8 +1454,7 @@ live browser settles a doubtful case.
 fxcss audit
 fxcss audit --patch fix.diff     # write the confident fixes as a patch
 fxcss audit --strict             # exit non-zero if a selector needs attention
-fxcss audit --strict-vars        # …or if an override is dead or a chrome read without a fallback is undefined (0.29.0 or later)
-fxcss audit --no-colour          # plain output without ANSI colours
+fxcss audit --strict-vars        # …or if a custom property override is dead or read is undefined
 ```
 
 **Upgrading a theme after Firefox moved on.** `inspect` answers the question one
@@ -1542,13 +1529,11 @@ three cases a live probe cannot tell apart:
   with the closest consumed name suggested when there is one
   (`--panel-background` → `--panel-background-color`).
 
-On both the `omni.ja` and live-probe paths, a custom property the theme reads
-with `var()` that neither the theme nor Firefox provides is reported as
-**UNDEFINED** (often a typo or removed Firefox token; without a usable fallback,
-the declaration becomes invalid at computed-value time). Fallback-only
-compatibility chains such as `var(--known-primary, var(--old-name))` are not
-flagged when the primary name is defined by the theme or declared by Firefox
-(0.29.0 or later).
+On both the `omni.ja` and live-probe paths, a `var()` read that neither the
+theme nor Firefox provides is reported as **UNDEFINED** (without a usable
+fallback, the declaration becomes invalid at computed-value time). Fallback-only
+chains such as `var(--known-primary, var(--old-name))` are skipped when the
+primary is defined by the theme or declared by Firefox.
 
 DevTools is counted separately, because it trails the browser's renames.
 Firefox 158's toolbar reads `--toolbarbutton-background-color-hover`, while
@@ -1570,14 +1555,14 @@ inline pragma rather than a CI flag nobody finds later:
 
 ```css
 --in-content-page-background: var(--gnome-menu-background) !important; /* fxcss-keep: ESR 140 reads it */
-color: var(--optional-hook); /* fxcss-keep: set by an optional stylesheet (0.29.0 or later) */
+color: var(--optional-hook); /* fxcss-keep: set by an optional stylesheet */
 ```
 
-`--strict-vars` turns dead, stale and DevTools-only overrides — and, in 0.29.0
-or later when `omni.ja` is scanned, **UNDEFINED** browser-chrome reads with no
-fallback value — into a non-zero exit for CI. Reads with a fallback such as
+`--strict-vars` turns dead, stale and DevTools-only overrides — and, with
+`omni.ja`, **UNDEFINED** browser-chrome reads without a fallback (0.29.0 or
+later) — into a non-zero exit for CI. Reads with a fallback such as
 `var(--user-hook, 4px)`, web-domain / `userContent.css`-only reads, and
-`/* fxcss-keep */` comments on deliberate override or read lines remain exempt.
+`/* fxcss-keep */` lines remain exempt.
 
 #### Unused and unreachable code
 
@@ -1597,22 +1582,17 @@ the reasons, instead of reading as a clean bill of health.
   `optional/`, `options/`, `extras/`, `tweaks/`, `variants/` or `presets/`
   folder are excluded — being opt-in is the point of those — and so are
   conditional imports that are merely switched off.
-- **Unused custom-property overrides** (**NEVER READ**, **DEFINED ONLY**, or
-  **DEVTOOLS ONLY** when `omni.ja` is available; on the live-probe fallback,
-  only theme-defined names an unthemed Firefox does not resolve, since setting
-  `--arrowpanel-background` exists precisely so Firefox's own rules pick it
-  up).
+- **Unused overrides** — **NEVER READ**, **DEFINED ONLY** or **DEVTOOLS ONLY**
+  (without `omni.ja`, only theme-defined names an unthemed Firefox does not
+  resolve).
 
 The audit reads Firefox's shipped sources where available. Otherwise it uses
 a second, unthemed browser to distinguish theme-defined properties from those
 Firefox provides.
 
-Pass `--no-unused` to skip the section.
-
-Use `--strict` to fail on actionable selector findings and `--strict-vars`
-for dead custom properties and (in 0.29.0 or later) undefined browser-chrome
-reads without a fallback. Unreachable stylesheet reports remain advisory;
-`/* fxcss-keep */` marks deliberate property overrides or reads.
+Pass `--no-unused` to skip the section. Use `--strict` to fail on actionable
+selector findings and `--strict-vars` for dead overrides and undefined chrome
+reads; unreachable stylesheets remain advisory.
 
 ## GitHub Actions workflows
 
@@ -1684,9 +1664,8 @@ The default setup writes three cooperating workflows:
    create or update the preview comment. Unchanged views remain available as
    full screenshots.
 3. **Clean up:** remove published images for closed PRs on pushes to `main` or
-   `master` (0.29.0 or later; repositories using another default branch name get
-   the weekly sweep unless they update the branch list) and on a weekly
-   schedule for PRs closed without merging.
+   `master` (add your default branch if it differs) and on a weekly schedule
+   for PRs closed without merging.
 
 Preview comments start once the workflows are on the default branch.
 First-time contributor runs may need GitHub's approval step. Rendering PR
@@ -1816,13 +1795,12 @@ The weekly watch checks two things independently:
   that stop previews from rendering at all. Failures get a separate issue.
 
 Issues close when the associated check is healthy again. Proposed fixes still
-need review and merging. Allowing automatic fix pull requests requires enabling
+need review and merging. Automatic fix pull requests require enabling
 **Settings → Actions → General → Allow GitHub Actions to create and approve
-pull requests**; because GitHub does not trigger `pull_request` workflows from
-a `GITHUB_TOKEN`-created PR, close and reopen the PR (or push a commit to its
-branch) to run `pr-preview.yml` on it. The default audit uses
-`--strict --no-unused`, so custom-property failure checks are not enabled in
-this workflow.
+pull requests**. Because GitHub does not trigger `pull_request` workflows from
+a `GITHUB_TOKEN`-created PR, close and reopen the PR (or push a commit) to run
+`pr-preview.yml` on it. The default audit uses `--strict --no-unused`, so
+custom-property failure checks are not enabled in this workflow.
 
 A fix pull request opens with the [`fxcss support`](#fxcss-support) result for
 the fix, back to `FXCSS_OLDEST_FIREFOX` at the top of `firefox-watch.yml`. A
@@ -2016,9 +1994,8 @@ sudo apt install gcc libc6-dev python3-dev libjpeg-dev zlib1g-dev libfreetype-de
 ```
 
 If Pillow cannot be built, install fxcss without it in a virtual environment.
-pipx cannot do this. The image commands will say Pillow is missing, `shot`
-reports its four panel screen captures as unsupported, and everything else
-works:
+pipx cannot do this. The image commands will say Pillow is missing, and
+everything else works:
 
 ```bash
 python3 -m venv ~/.venvs/fxcss && ~/.venvs/fxcss/bin/pip install --no-deps fxcss
@@ -2038,12 +2015,14 @@ on older releases. Upgrade an existing pipx installation with
 
 ### Reviewing a baseline after upgrading to 0.29
 
-When upgrading to **0.29.0 or later**, `fxcss shot` adds six standard views
-(`light-14-addons`, `dark-14-addons`, `extra-16-sidebar-bookmarks-dark`,
+**0.29.0 or later** adds six standard views (`light-14-addons`,
+`dark-14-addons`, `extra-16-sidebar-bookmarks-dark`,
 `extra-17-sidebar-history-dark`, `extra-18-customize-dark` and
-`extra-19-vertical-tabs-dark`). Against an older baseline, `fxcss check` lists
-them as not compared without failing; review the captures and run
-`fxcss check --update-baseline` to add them.
+`extra-19-vertical-tabs-dark`), `shot --with` / `--views`, strict undefined-read
+checks, macOS app-data isolation, and the `push` + weekly cleanup workflow.
+Against an older baseline, `fxcss check` lists the new views as not compared
+without failing; review the captures and run `fxcss check --update-baseline` to
+add them.
 
 ### Reviewing a baseline after upgrading to 0.27
 
@@ -2150,12 +2129,10 @@ telemetry prompts, update checks and animations are off; pages are local files
 rather than live sites; and Nimbus/Normandy are disabled so Mozilla can't switch
 a toolbar feature on remotely between two runs.
 
-Two CSS rules and removing the `remotecontrol` attribute hide artifacts of the
-harness itself — the robot icon Firefox shows in automated sessions, and the
-rollout-gated IP Protection button. Neither is part of your theme. On macOS,
-each session also points `MOZ_APP_DATA` and `MOZ_LOCAL_APP_DATA` inside its
-temporary working directory (0.29.0 or later) so throwaway launches never touch
-or block on `~/Library/Application Support/Firefox`.
+Two CSS rules (plus stripping the `remotecontrol` attribute) hide harness
+artifacts — the automation robot icon and the rollout-gated IP Protection
+button — and macOS sessions isolate app data under the temporary working
+directory so they never touch `~/Library/Application Support/Firefox`.
 
 Each session also picks its own Marionette port. Firefox's fixed default of 2828
 means a browser leaked by an earlier run would silently accept the next
