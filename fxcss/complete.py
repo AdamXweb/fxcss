@@ -216,6 +216,10 @@ function __fxcss_complete
     fxcss __complete (math (count $tokens) - 1) $tokens 2>/dev/null
 end
 complete -c fxcss -f -a '(__fxcss_complete)'
+# -f above suppresses Fish's default path fallback. Enable it for config
+# paths and --out, without mixing files into flag or profile completions.
+complete -c fxcss -F -n '__fish_seen_subcommand_from plan apply lock; and not string match -q -- "-*" (commandline -ct); and not test (commandline -opc)[-1] = --profile'
+complete -c fxcss -F -n 'contains -- (commandline -opc)[-1] --out --config'
 """
 
 

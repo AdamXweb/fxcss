@@ -31,6 +31,7 @@ import shutil
 import sys
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from .style import plural as _pl
 
@@ -1153,9 +1154,25 @@ def preview_digests(theme_root, sheets=(), repo_root=None):
                 for p in chrome.rglob("*") if p.is_file() and p.name != MANIFEST_NAME}
 
 
+@dataclass
+class PreparedTheme:
+    """A reviewed snapshot. Applying it must not re-read a changing source."""
+    chrome: Path
+    sheets: list
+    notes: list
+    block: str
+
+
+def prepare_theme(theme_root, chrome, sheets, pref_files, repo_root):
+    notes = []
+    installed = _prepare_chrome(theme_root, chrome, sheets, notes, repo_root=repo_root)
+    block = user_js_body(theme_root, pref_files, repo_root=repo_root)
+    return PreparedTheme(chrome, installed, notes, block)
+
+
 def install_theme(theme_root, profile, theme_id, sheets=(), stamp=None,
                   source=None, origin_backup=_UNSET, on_collision="stop",
-                  extra=None, repo_root=None):
+                  extra=None, repo_root=None, prepared=None):
     """Prepare a theme, then swap it into the profile with a way back.
 
     All copies, optional imports, prefs and the manifest are prepared on the
@@ -1182,8 +1199,8 @@ def install_theme(theme_root, profile, theme_id, sheets=(), stamp=None,
     from . import __version__
 
     theme_root, profile = Path(theme_root), Path(profile)
-    entries = [name for name in ENTRY_SHEETS
-               if (theme_root / "chrome" / name).is_file()]
+    base = prepared.chrome if prepared else theme_root / "chrome"
+    entries = [name for name in ENTRY_SHEETS if (base / name).is_file()]
     if not entries:
         raise RuntimeError(f"no chrome/userChrome.css or chrome/userContent.css "
                            f"under {theme_root}")
@@ -1201,9 +1218,11 @@ def install_theme(theme_root, profile, theme_id, sheets=(), stamp=None,
         with tempfile.TemporaryDirectory(prefix=".fxcss-install-", dir=profile) as td:
             staging = Path(td)
             chrome = staging / "chrome"
-            sheet_notes = []
-            installed_sheets = _prepare_chrome(theme_root, chrome, sheets,
-                                               sheet_notes, repo_root=repo_root)
+            if prepared is None:
+                prepared = prepare_theme(theme_root, chrome, sheets,
+                                         (extra or {}).get("pref_files"), repo_root)
+            else:
+                shutil.copytree(prepared.chrome, chrome)
             # Upstream-owned files are recorded before the person's own are
             # merged in, so `files`/`digests` describe only what the theme
             # shipped and uninstall never removes something it did not write.
@@ -1224,8 +1243,7 @@ def install_theme(theme_root, profile, theme_id, sheets=(), stamp=None,
                 user_files = sorted(plan["carry"])
             created = not user_js.exists()
             existing = "" if created else read_prefs(user_js)
-            block = user_js_body(theme_root, (extra or {}).get("pref_files"),
-                                 repo_root=repo_root)
+            block = prepared.block
             staged_prefs = staging / "user.js"
             if not created:
                 shutil.copy2(user_js, staged_prefs)
@@ -1248,9 +1266,9 @@ def install_theme(theme_root, profile, theme_id, sheets=(), stamp=None,
                 "origin_backup": backup if origin_backup is _UNSET else origin_backup,
                 "user_js_created": created,
                 "user_js_block": block,
-                "sheets": installed_sheets,
+                "sheets": prepared.sheets,
                 # References in those sheets that could not be installed.
-                "sheet_notes": sheet_notes,
+                "sheet_notes": prepared.notes,
                 "files": files,
                 "digests": digests,
                 # The person's own files, kept active across this install;

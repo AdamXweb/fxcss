@@ -33,6 +33,7 @@ Choose what you want to do next:
 | I want to… | Next step |
 | --- | --- |
 | Use a theme in my everyday browser | [Install it](#fxcss-install), then check updates, change options or roll back. |
+| Set up Firefox on another machine | [Keep a theme configuration in your dotfiles](#configure-firefox-from-dotfiles) and review the changes before applying it. |
 | Create or edit a theme | [Start a theme](#fxcss-new), see edits live and inspect Firefox's interface. |
 | Maintain a theme on GitHub | [Generate workflows](#fxcss-init) for PR previews and scheduled Firefox checks. |
 
@@ -759,6 +760,92 @@ So install → rollback → uninstall ends with your original files in place, an
 running it again does the same. If `chrome/` is absent after an interrupted
 swap or a completed uninstall, `uninstall` leaves that absent state alone too.
 Use `fxcss rollback --to <backup-name>` explicitly to restore a backup.
+
+## Configure Firefox from dotfiles
+
+Save a theme and its options in a small TOML file. On another machine,
+launch Firefox once to create a profile, then check which profile to use.
+
+```sh
+fxcss profiles
+fxcss plan theme.toml
+fxcss apply theme.toml
+```
+
+To see the theme in a disposable browser window, use [`fxcss try`](#fxcss-try).
+`plan` shows a text diff against the selected profile without launching Firefox
+or changing the profile. [The working example](examples/dotfiles/) includes
+personal CSS and setup instructions for macOS, Linux and Windows.
+
+```toml
+[theme]
+repository = "AdamXweb/WhiteSurFirefoxThemeMacOS"
+ref = "v2.2.0"
+options = ["theme-nord", "compact-tabs"]
+```
+
+Supply the file by name or with `--config FILE`. Without either, fxcss reads
+`$XDG_CONFIG_HOME/fxcss/theme.toml`, defaulting to `~/.config/fxcss/theme.toml`.
+Keep [`.fxcss.json`](#fxcss-check) for the checks you run as a theme developer.
+
+### fxcss export
+
+```sh
+fxcss export --out theme.toml
+fxcss export --profile work       # print TOML to stdout
+```
+
+Export a theme fxcss installed or adopted. The file contains its source,
+known revision, layout, options and selected preference file names. Profile
+paths, preference values and browsing data stay on this machine. Keep personal
+stylesheets alongside the file yourself. Export references them by relative
+path and leaves unrelated changes in your profile alone. For a local theme,
+export beside its directory so the relative path works on another machine.
+
+### fxcss lock
+
+```sh
+fxcss lock theme.toml
+```
+
+Commit the resulting `theme.toml.lock` with your dotfiles. A hosted theme
+is fetched by exact commit until you run `lock` again. Without a lock,
+`ref` selects a tag, branch or commit on each run. Omit it for the latest
+release, falling back to the default branch. Local themes use a checksum of
+the configured files and preference block. A stale lock stops the operation.
+
+### fxcss plan
+
+```sh
+fxcss plan theme.toml --profile work
+fxcss plan theme.toml --verbose
+```
+
+Review the target, theme revision, option changes, preference names and
+files to add (`+`), change (`~`) or remove (`-`). Large changes are summarised.
+`--verbose` lists every file. Hosted themes still need a network connection.
+Use `--profile NAME-OR-PATH` to override the configured profile. An ambiguous
+choice stops the command.
+
+### fxcss apply
+
+```sh
+fxcss apply theme.toml --check
+fxcss apply theme.toml --yes
+```
+
+`--check` leaves the profile untouched. It exits **0** for a match, **1**
+for pending changes and **2** for errors or conflicts. A normal apply asks
+for confirmation at a terminal. `--yes` skips that question. Scripts without a
+terminal run without prompting. A matching profile gets no writes or backups.
+
+Changed setups use the installer's backup and recovery path. Restart Firefox
+to see the result. [Rollback](#fxcss-rollback) restores a previous install.
+Use [uninstall](#fxcss-uninstall) to undo the first. Apply stops at unmanaged
+theme files, symbolic links in the profile's `chrome/` or `user.js`, edited
+managed files and collisions with personal files. Keep one tool in charge of
+these files. For locks and personal stylesheets, update the configuration
+and apply again so a plain upgrade cannot discard those choices.
 
 ## Building and inspecting themes
 
@@ -2150,6 +2237,10 @@ session's connection, which shows up as your theme mysteriously not applying.
 | [`rollback`](#fxcss-rollback) | Put the previous version back |
 | [`adopt`](#fxcss-adopt) | Take over a theme installed some other way |
 | [`profiles`](#fxcss-profiles) | List every Firefox profile and what is themed in it |
+| [`export`](#fxcss-export) | Save an installed theme's configuration as TOML |
+| [`plan`](#fxcss-plan) | Review a configuration against a profile |
+| [`apply`](#fxcss-apply) | Restore a configuration or check for changes |
+| [`lock`](#fxcss-lock) | Pin a theme revision alongside its configuration |
 | [`watch`](#fxcss-watch) | Edit CSS and see it live, no restart |
 | [`pick`](#fxcss-pick) | Click any part of the UI to get its CSS selector |
 | [`lint`](#fxcss-lint) | Locate missing semicolons in theme preference files |

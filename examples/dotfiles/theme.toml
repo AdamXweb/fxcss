@@ -1,0 +1,11 @@
+[theme]
+repository = "AdamXweb/WhiteSurFirefoxThemeMacOS"
+ref = "v2.2.0"
+options = ["theme-nord", "compact-tabs"]
+
+# Uncomment to target a named profile instead of Firefox's default.
+# [firefox]
+# profile = "work"
+
+[custom]
+stylesheets = ["personal.css"]

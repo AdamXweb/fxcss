@@ -8,6 +8,10 @@
     fxcss upgrade      fetch a newer version of the theme you installed
     fxcss rollback     put the previous version back
     fxcss profiles     list every Firefox profile and what is themed in it
+    fxcss export       write a portable theme configuration
+    fxcss plan         show what a configuration would change
+    fxcss apply        apply a configuration or check for differences
+    fxcss lock         pin a configuration to an exact revision
     fxcss new          start a theme from a small, working scaffold
     fxcss init         add PR previews and CI checks to your theme repo
     fxcss tweaks       screenshot every install option, into a committable doc
@@ -55,6 +59,10 @@ COMMANDS = {
     "rollback": "put the previous version back",
     "adopt": "take over a theme you installed some other way",
     "uninstall": "remove the theme, restoring what was there before",
+    "export": "save the installed theme and options as TOML",
+    "plan": "show the changes a configuration would make",
+    "apply": "apply a theme configuration or check for changes",
+    "lock": "pin the theme revision for repeatable installs",
     "new": "start a theme from a small, working scaffold",
     "watch": "edit CSS and see it live, no restart",
     "pick": "click any part of the UI to get its CSS selector",
@@ -81,6 +89,9 @@ GROUPS = (
      ("try", "install", "profiles", "upgrade", "rollback", "adopt", "uninstall"),
      (("try", "owner/repo"), ("install", "owner/repo"), ("profiles", ""),
       ("upgrade", ""), ("rollback", ""), ("adopt", "owner/repo"), ("uninstall", ""))),
+    ("Configure Firefox from dotfiles", "Restoring your Firefox setup?",
+     ("export", "plan", "apply", "lock"),
+     (("export", ""), ("plan", "theme.toml"), ("apply", "theme.toml"))),
     ("Build a theme", "Building a theme?",
      ("new", "watch", "pick", "inspect", "lint"),
      (("new", "my-theme"), ("watch", ""), ("pick", ""))),
@@ -173,7 +184,7 @@ def landing_text():
     out.append("")
     for line in style.wrap("Find themes at firefoxcss-store.github.io and r/FirefoxCSS.", indent=2):
         out.append(style.muted(line))
-    for line in style.wrap("Previews and tests use throwaway profiles; install, adopt, "
+    for line in style.wrap("Previews and tests use throwaway profiles; install, apply, adopt, "
                            "upgrade, rollback and uninstall change the real profile "
                            "you choose.", indent=2):
         out.append(style.muted(line))
@@ -2009,6 +2020,11 @@ def _upgrade(args):
               "`fxcss profiles`\n  shows what is where.", file=sys.stderr)
         return 2
 
+    if manifest.get("overlays") or manifest.get("configuration_locked"):
+        print("  This configuration uses personal stylesheets or a lock. "
+              "Use fxcss plan and fxcss apply with your TOML file to preserve them.",
+              file=sys.stderr)
+        return 2
     source = manifest.get("source") or {}
     recorded_layout = manifest.get("layout") if isinstance(manifest.get("layout"), dict) else {}
     if args.subpath is None and recorded_layout.get("subpath"):
@@ -3394,6 +3410,9 @@ def build_parser():
     # `fxcss <command> [options] new`.
     sub = ap.add_subparsers(dest="cmd", required=False, metavar="<command>",
                             prog="fxcss", parser_class=argparse.ArgumentParser)
+
+    from . import configuration
+    configuration.add_commands(sub, COMMANDS)
 
     tr = sub.add_parser(
         "try", help="test-drive a theme from GitHub or a folder in a throwaway profile",

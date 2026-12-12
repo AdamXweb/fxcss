@@ -1,0 +1,293 @@
+"""Exercise the dotfiles CLI against isolated profiles and frozen remotes."""
+
+import contextlib
+import io
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fxcss import cli, complete, configuration, fetch, install
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode())
+    return path
+
+
+def snapshot(folder):
+    return {p.relative_to(folder): (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+            for p in folder.rglob("*")}
+
+
+class ConfigurationTests(unittest.TestCase):
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.base = Path(td.name).resolve()
+        self.theme = self.base / "theme"
+        self.entry = write(self.theme / "chrome/userChrome.css", "#sidebar { color: red }\n")
+        write(self.theme / "custom/blue.css", "#sidebar { color: blue }\n")
+        write(self.theme / "prefs.js", 'user_pref("example.pref", true);\n')
+        self.profile = self.base / "random.work"
+        write(self.profile / "prefs.js", "/* profile marker */")
+        self.original = 'user_pref("private.setting", "do not export");\r\n'
+        write(self.profile / "user.js", self.original)
+        self.chrome = self.profile / "chrome"
+        self.file = write(self.base / "theme.toml", '[theme]\npath = "theme"\n')
+        self.lock = self.base / "theme.toml.lock"
+        profiles = [{"name": "work", "path": self.profile, "default": True}]
+        patch = mock.patch.object(install, "discover_profiles", return_value=profiles)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def invoke(self, *args, expect=0):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                mock.patch.dict(os.environ, {"CI": "1", "NO_COLOR": "1"}):
+            code = cli.main(list(map(str, args)))
+        self.assertEqual(code, expect, (args, out.getvalue(), err.getvalue()))
+        return err.getvalue() if expect == 2 else out.getvalue()
+
+    def test_read_only_then_apply_twice_is_a_no_op(self):
+        before = snapshot(self.base)
+        with mock.patch.object(install, "install_theme", side_effect=AssertionError):
+            diff = self.invoke("plan", self.file)
+            self.assertIn("+ chrome/userChrome.css", diff)
+            self.assertIn("user.js", diff)
+            self.invoke("apply", "--config", self.file, "--check", expect=1)
+        self.assertEqual(before, snapshot(self.base))
+        self.invoke("apply", self.file)
+        self.assertEqual((self.chrome / "userChrome.css").read_bytes(), self.entry.read_bytes())
+        before = snapshot(self.base)
+        with mock.patch.object(install, "install_theme", side_effect=AssertionError):
+            self.assertIn("No changes", self.invoke("apply", self.file, "--yes"))
+            self.invoke("apply", self.file, "--check")
+            self.invoke("plan", self.file)
+        self.assertEqual(before, snapshot(self.base))
+        self.assertFalse(list(self.profile.glob("chrome.backup-*")))
+
+    def test_overlays_keep_imports_and_export_only_portable_choices(self):
+        write(self.base / "personal/flags.css", '@import "../common.css";\n')
+        common = write(self.base / "common.css", "#sidebar { color: grey }\n")
+        write(self.file, '[theme]\npath="theme"\noptions=["blue"]\nprefs=["prefs.js"]\n'
+                         '[firefox]\nprofile="work"\n[custom]\nstylesheets=["./personal/flags.css"]\n')
+        self.invoke("apply", self.file)
+        self.assertIn('fxcss-personal/personal/flags.css', (self.chrome / "userChrome.css").read_text())
+        self.assertEqual((self.chrome / "fxcss-personal/common.css").read_bytes(), common.read_bytes())
+        self.assertIn("example.pref", install.read_prefs(self.profile / "user.js"))
+        exported = self.base / "my setup.toml"
+        self.invoke("export", "--out", exported)
+        text = exported.read_text()
+        for word in ("do not export", "random.work", "work", str(self.base), "user_pref"):
+            self.assertNotIn(word, text)
+        self.assertEqual(configuration._read(exported)["theme"]["options"], ["custom/blue.css"])
+        self.invoke("apply", exported, "--check")
+        self.invoke("export", "--out", exported, expect=2)
+        self.assertEqual(exported.read_text(), text)
+        write(common, "/* updated */")
+        self.assertIn("~ chrome/fxcss-personal/common.css", self.invoke("plan", exported))
+        self.invoke("apply", exported)
+        self.assertEqual((self.chrome / "fxcss-personal/common.css").read_bytes(), common.read_bytes())
+        write(self.file, '[theme]\npath="theme"\n')
+        diff = self.invoke("plan", self.file)
+        self.assertIn("- chrome/fxcss-personal/common.css", diff)
+        self.assertIn("- user.js preferences: example.pref", diff)
+        self.invoke("apply", self.file)
+        self.assertFalse((self.chrome / "fxcss-personal").exists())
+        self.invoke("uninstall", "--yes")
+        self.assertEqual(install.read_prefs(self.profile / "user.js"), self.original)
+
+    def test_configuration_is_relative_to_file_and_profile_override_wins(self):
+        config = self.base / "fxcss/theme.toml"
+        write(config, '[theme]\npath="source"\n[firefox]\nprofile="missing"\n')
+        write(config.parent / "source/chrome/userChrome.css", "/* base */")
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.base)}):
+            self.assertIn("missing", self.invoke("apply", expect=2))
+            self.invoke("apply", "--profile", "work")
+            self.invoke("apply", "--profile", self.profile, "--check")
+
+    def test_local_lock_detects_changed_input_and_can_be_refreshed(self):
+        before = snapshot(self.profile)
+        self.invoke("lock", self.file)
+        self.assertEqual(before, snapshot(self.profile))
+        self.assertIn("sha256", self.lock.read_text())
+        self.invoke("apply", self.file)
+        self.assertIn("current", self.invoke("lock", self.file))
+        before = snapshot(self.profile)
+        write(self.entry, "/* new */")
+        self.assertIn("differs", self.invoke("apply", self.file, expect=2))
+        self.assertEqual(before, snapshot(self.profile))
+        self.invoke("lock", self.file)
+        self.invoke("apply", self.file, "--check", expect=1)
+        self.invoke("apply", self.file)
+        self.assertEqual(len(list(self.profile.glob("chrome.backup-*"))), 1)
+        self.invoke("rollback", "--yes")
+        self.assertIn("color: red", (self.chrome / "userChrome.css").read_text())
+
+    def test_lock_never_overwrites_an_unrelated_file(self):
+        write(self.lock, "important")
+        self.invoke("lock", self.file, expect=2)
+        self.assertEqual(self.lock.read_text(), "important")
+
+    def test_remote_lock_freezes_commit_and_verifies_identity(self):
+        write(self.file, '[theme]\nrepository="u/r"\nref="v1"\n')
+        commit = "a" * 40
+        with mock.patch.object(fetch, "branch_head", return_value=commit) as head:
+            self.invoke("lock", self.file)
+            head.assert_called_once_with("u", "r", "v1")
+        self.assertIn(commit, self.lock.read_text())
+        with mock.patch.object(fetch, "resolve_commit", side_effect=AssertionError), \
+                mock.patch.object(fetch, "download", return_value=self.theme) as download:
+            self.invoke("apply", self.file)
+            self.assertEqual(download.call_args.args[:3], ("u", "r", commit))
+            self.invoke("apply", self.file, "--check")
+            self.assertEqual(install.read_manifest(self.profile)["source"]["resolved"], commit)
+            self.assertIn(commit, self.invoke("export"))
+            self.assertIn("fxcss apply", self.invoke("upgrade", expect=2))
+            download.reset_mock()
+            for source in ('repository="u/other"\nref="v1"', 'repository="u/r"\nref="v2"'):
+                write(self.file, "[theme]\n" + source)
+                self.assertIn("lock", self.invoke("apply", self.file, expect=2))
+            download.assert_not_called()
+
+    def test_unlocked_latest_moves_only_on_apply(self):
+        write(self.file, '[theme]\nrepository="u/r"\n')
+        info = {"default_branch": "main", "release": {"tag": "v1"}}
+        with mock.patch.object(fetch, "resolve", return_value=info), \
+                mock.patch.object(fetch, "branch_head", return_value="a" * 40) as head, \
+                mock.patch.object(fetch, "download", return_value=self.theme):
+            self.invoke("apply", self.file)
+            head.assert_called_once_with("u", "r", "v1")
+            info["release"]["tag"] = "v2"
+            head.return_value = "b" * 40
+            before = snapshot(self.profile)
+            self.assertIn("@v2", self.invoke("apply", self.file, "--check", expect=1))
+            self.assertEqual(before, snapshot(self.profile))
+            self.invoke("apply", self.file)
+            self.invoke("apply", self.file, "--check")
+
+    def test_locked_revision_mismatch_or_unreadable_lock_never_falls_back(self):
+        sha = "e" * 40
+        write(self.file, f'[theme]\nrepository="u/r"\nref="{sha}"')
+        self.invoke("lock", self.file)
+        wrong = self.lock.read_text().replace('commit = "' + sha, 'commit = "' + "a" * 40)
+        with mock.patch.object(fetch, "download", side_effect=AssertionError):
+            for content in (wrong, "not TOML", 'repository = "u/r"'):
+                write(self.lock, content)
+                self.invoke("plan", self.file, expect=2)
+        self.assertFalse(self.chrome.exists())
+
+    def test_reviewed_snapshot_and_intervening_profile_edits(self):
+        reviewed = self.entry.read_bytes()
+
+        def edit_source(*args):
+            write(self.entry, "/* changed after plan */")
+            return True
+
+        with mock.patch.object(cli, "_confirm", side_effect=edit_source):
+            self.invoke("apply", self.file)
+        self.assertEqual((self.chrome / "userChrome.css").read_bytes(), reviewed)
+
+        def edit_profile(*args):
+            write(self.chrome / "userChrome.css", "/* changed locally */")
+            return True
+
+        with mock.patch.object(cli, "_confirm", side_effect=edit_profile):
+            self.invoke("apply", self.file, expect=2)
+        self.assertEqual((self.chrome / "userChrome.css").read_text(), "/* changed locally */")
+        self.assertFalse(list(self.profile.glob("chrome.backup-*")))
+
+    def test_multiple_profiles_and_declining_do_not_silently_pick_a_target(self):
+        before = snapshot(self.base)
+        with mock.patch.object(install, "discover_profiles", return_value=[
+                {"name": name, "path": self.base / name, "default": False}
+                for name in ("one", "two")]):
+            self.assertIn("--profile", self.invoke("apply", self.file, expect=2))
+        with mock.patch.object(cli, "_confirm", return_value=False):
+            self.invoke("apply", self.file, expect=1)
+        self.assertEqual(before, snapshot(self.base))
+
+    def test_unmanaged_chrome_edits_and_collisions_are_protected(self):
+        mine = write(self.chrome / "mine.css", "/* mine */")
+        self.assertIn("unmanaged", self.invoke("apply", self.file, expect=2))
+        mine.unlink()
+        self.invoke("apply", self.file)
+        write(mine, "/* mine */")
+        write(self.entry, "/* theme update */")
+        self.invoke("apply", self.file)
+        self.assertEqual(mine.read_text(), "/* mine */")
+        write(self.theme / "chrome/mine.css", "/* collision */")
+        before = snapshot(self.profile)
+        self.assertIn("cannot preserve", self.invoke("apply", self.file, expect=2))
+        self.assertEqual(before, snapshot(self.profile))
+        (self.theme / "chrome/mine.css").unlink()
+        write(self.chrome / "userChrome.css", "/* manual edit */")
+        before = snapshot(self.profile)
+        self.assertIn("edited locally", self.invoke("apply", self.file, "--yes", expect=2))
+        self.assertEqual(before, snapshot(self.profile))
+
+    def test_real_drift_and_edits_to_preferences(self):
+        self.invoke("apply", self.file)
+        (self.chrome / "userChrome.css").unlink()
+        self.invoke("apply", self.file, "--check", expect=1)
+        self.invoke("apply", self.file)
+        user_js = self.profile / "user.js"
+        write(user_js, install.read_prefs(user_js).replace("true", "false"))
+        self.assertIn("edited", self.invoke("apply", self.file, expect=2))
+        self.assertIn("false", user_js.read_text())
+
+    def test_malformed_install_data_cannot_authorise_overwriting_edits(self):
+        self.invoke("apply", self.file)
+        manifest = self.chrome / install.MANIFEST_NAME
+        write(manifest, '{"files":["chrome/userChrome.css"],"digests":{"chrome/userChrome.css":42}}')
+        before = snapshot(self.profile)
+        self.invoke("apply", self.file, expect=2)
+        self.assertEqual(before, snapshot(self.profile))
+
+    def test_profile_symlink_is_never_replaced(self):
+        file = self.profile / "user.js"
+        file.unlink()
+        try:
+            file.symlink_to(self.entry)
+        except OSError:
+            self.skipTest("cannot make symbolic links here")
+        self.assertIn("symbolic", self.invoke("apply", self.file, expect=2))
+        self.assertTrue(file.is_symlink())
+
+    def test_invalid_configuration_never_writes_profile(self):
+        before = snapshot(self.profile)
+        for content in ('', 'unexpected=true', '[theme]\npath="theme"\noption=["blue"]',
+                        '[theme]\npath="theme"\noptions=["missing"]',
+                        '[theme]\npath="theme"\nprefs=["../private.js"]',
+                        '[theme]\npath="theme"\noptions="blue"',
+                        '[theme]\npath="theme"\nref="v1"', '[theme]\npath="theme"\n[custom]\n'
+                        'stylesheets=["../outside.css"]', '[theme]\npath="theme"\n[custom]\n'
+                        'stylesheets=["missing.css"]', '[theme]\npath="theme"\n[firefox]\nprofile=5',
+                        '[theme]\npath="theme"\nrepository="u/r"', '[theme'):
+            with self.subTest(content=content):
+                write(self.file, content)
+                self.invoke("apply", self.file, expect=2)
+                self.assertEqual(before, snapshot(self.profile))
+
+    def test_large_plans_summarise_files_with_a_verbose_escape_hatch(self):
+        for n in range(20):
+            write(self.theme / "chrome" / f"extra-{n}.css", "/* test */")
+        summary = self.invoke("plan", self.file)
+        self.assertIn("21 added", summary)
+        self.assertNotIn("extra-5", summary)
+        self.assertIn("+ chrome/extra-5.css", self.invoke("plan", "--verbose", self.file))
+
+    def test_config_completions_are_offline(self):
+        with mock.patch.object(fetch, "download", side_effect=AssertionError):
+            for name in ("export", "plan", "apply", "lock"):
+                self.assertIn(name, complete.candidates(["fxcss", name[:2]], 1))
+            for name, flag in (("apply", "--check"), ("apply", "--yes"), ("plan", "--verbose"),
+                               ("lock", "--config"), ("export", "--out")):
+                self.assertIn(flag, complete.candidates(["fxcss", name, "--"], 2))
+            self.assertEqual(complete.candidates(["fxcss", "apply", "--profile", "w"], 3), ["work"])
+            self.assertEqual(complete.candidates(["fxcss", "export", "--out", ""], 3), [])
+            for shell in complete.SHELLS:
+                self.assertIn("fxcss __complete", complete.script(shell))
