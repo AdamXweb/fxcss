@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
@@ -20,6 +21,17 @@ def put(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data if isinstance(data, bytes) else data.encode())
     return path
+
+
+def theme_archive():
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w") as archive:
+        for name in ("userChrome.css", "extra.css"):
+            sheet = tarfile.TarInfo(f"theme/chrome/{name}")
+            body = b"#nav-bar { color: red }"
+            sheet.size = len(body)
+            archive.addfile(sheet, io.BytesIO(body))
+    return data.getvalue()
 
 
 class Reliability(unittest.TestCase):
@@ -452,7 +464,7 @@ class Reliability(unittest.TestCase):
                     "classes": set(), "properties": set()}
         with patch.object(support, "build_version", return_value="158.0"), \
                 patch.object(support.omni, "pack_paths", return_value=[]), \
-                self.assertRaises(support.OutOfDownloads):
+                self.assertRaisesRegex(support.OutOfDownloads, "--max-downloads"):
             support.run_check(self.theme, other, "unused", oldest=153, max_downloads=2,
                               cache=self.root / "cache", download=index, releases=lambda: {})
 
@@ -474,21 +486,65 @@ class Reliability(unittest.TestCase):
         self.assertFalse(self.prefs.exists())
 
     def test_archive_extraction_errors_leave_profile_untouched(self):
+        payload = gzip.compress(theme_archive())
         for error in (zlib.error("corrupt stream"), OSError("disk full")):
             with self.subTest(error=error), \
-                    patch.object(fetch, "_open", return_value=io.BytesIO(b"archive")), \
-                    patch.object(fetch.tarfile, "open") as archive:
-                archive.return_value.__enter__.return_value.extractall.side_effect = error
+                    patch.object(fetch, "_open", return_value=io.BytesIO(payload)), \
+                    patch.object(tarfile.TarFile, "extractall", side_effect=error):
                 self.manage("install", "org/repo", "--ref", "v1", expected=2)
                 self.assertIn(str(error), self.log.getvalue())
                 self.assertFalse(self.active.parent.exists())
                 self.assertFalse(self.prefs.exists())
 
+    def test_corrupt_downloads_do_not_install_a_partial_theme(self):
+        raw = bytearray(theme_archive())
+        payload = bytearray(gzip.compress(raw))
+        payload[-8] ^= 1  # CRC mismatch, all member bytes still readable
+        raw[1024] ^= 1  # second tar header invalid, first sheet still usable
+        for data in (payload, payload[:-8], gzip.compress(raw)):
+            with self.subTest(length=len(data)), \
+                    patch.object(fetch, "_open", return_value=io.BytesIO(data)):
+                self.manage("install", "org/repo", "--ref", "v1", expected=2)
+                self.assertFalse(self.active.parent.exists())
+                self.assertFalse(self.prefs.exists())
+
+    def test_valid_archive_installs_both_sheets(self):
+        with patch.object(fetch, "_open", return_value=io.BytesIO(gzip.compress(theme_archive()))):
+            self.manage("install", "org/repo", "--ref", "v1")
+        self.assertEqual(self.active.read_bytes(), b"#nav-bar { color: red }")
+        self.assertEqual((self.active.parent / "extra.css").read_bytes(), self.active.read_bytes())
+
+    def test_uncompressed_limit_counts_tar_padding_before_extraction(self):
+        with patch.object(fetch, "MAX_TAR_BYTES", 4096), \
+                patch.object(fetch, "_open", return_value=io.BytesIO(gzip.compress(theme_archive()))):
+            self.manage("install", "org/repo", "--ref", "v1", expected=2)
+        self.assertIn("tar stream", self.log.getvalue())
+        self.assertFalse(self.active.parent.exists())
+
+    def test_host_collection_endpoints_accept_only_lists_of_objects(self):
+        responses = [io.BytesIO(body) for body in (
+            b'[{"tag_name":"v2"}]', b'[{"name":"v1"}]', b'{}')]
+        with patch.object(fetch, "_open", side_effect=responses):
+            refs = fetch.known_refs("org", "repo")
+        self.assertEqual([r["ref"] for r in refs], ["v2", "v1"])
+        with patch.object(fetch, "_open", side_effect=[io.BytesIO(b'{}'), io.BytesIO(b'["bad"]')]), \
+                self.assertRaisesRegex(fetch.FetchError, "gitlab.com"):
+            fetch.resolve("org", "repo", host="gitlab.com")
+
     def test_bad_forge_response_is_a_fetch_error(self):
         for url in ("org/repo", "https://codeberg.org/org/repo", "https://gitlab.com/org/repo"):
-            with self.subTest(url=url), patch.object(fetch, "_open", return_value=io.BytesIO(b"Bad gateway")):
-                self.assertEqual(self.command("try", url, "--info"), 2)
-                self.assertIn("error", self.log.getvalue().lower())
+            for body in (b"Bad gateway", b"[]", b'"unavailable"', b"null"):
+                with self.subTest(url=url, body=body), \
+                        patch.object(fetch, "_open", return_value=io.BytesIO(body)):
+                    self.assertEqual(self.command("try", url, "--info"), 2)
+                    self.assertIn("error", self.log.getvalue().lower())
+
+    def test_invalid_repository_response_is_not_an_available_update(self):
+        with patch.object(fetch, "download", return_value=self.theme):
+            self.manage("install", "org/repo", "--ref", "v1")
+        with patch.object(fetch, "_open", return_value=io.BytesIO(b"[]")):
+            self.manage("upgrade", "--check", expected=2)
+        self.assertIn("GitHub", self.log.getvalue())
 
     def test_watch_rejects_invalid_intervals_before_launch(self):
         with patch.object(cli, "choose_firefox", return_value="unused"):

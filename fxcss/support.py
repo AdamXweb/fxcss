@@ -73,7 +73,8 @@ class OutOfDownloads(Unavailable):
     """The budget ran out: a partial boundary, or an unavailable check."""
 
     def __init__(self, version):
-        super().__init__(f"the download budget ran out at Firefox {version}")
+        super().__init__(f"the download budget ran out at Firefox {version}. "
+                         "Increase --max-downloads and try again")
 
 
 def major(version):

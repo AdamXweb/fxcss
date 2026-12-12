@@ -25,6 +25,7 @@ says so when it meets one of them rather than guessing. A GitHub token is
 only ever sent to GitHub hosts, including across redirects.
 """
 
+import gzip
 import http.client
 import io
 import json
@@ -57,6 +58,8 @@ USER_AGENT = "fxcss (+https://github.com/AdamXweb/fxcss)"
 # blindly would be careless.
 MAX_ARCHIVE_BYTES = 80 * 1024 * 1024
 MAX_UNPACKED_BYTES = 200 * 1024 * 1024
+# The tar stream also contains headers, padding and entries we skip.
+MAX_TAR_BYTES = 256 * 1024 * 1024
 
 # Hosts a repository can come from, and which API dialect each speaks.
 # "forgejo" covers Codeberg, git.gay and any other Forgejo/Gitea instance
@@ -243,7 +246,18 @@ def _rate_limited(exc):
     return exc.code == 429 or (exc.code == 403 and remaining in (None, "0"))
 
 
-def _api(path):
+def _read_metadata(response, host, many):
+    """Expect one object, or a list of objects for collection endpoints."""
+    data = json.loads(response.read().decode("utf-8"))
+    if many:
+        if isinstance(data, list) and all(isinstance(item, dict) for item in data):
+            return data
+    elif isinstance(data, dict):
+        return data
+    raise FetchError(f"{host} returned an unexpected JSON response")
+
+
+def _api(path, *, many=False):
     """One GitHub API call; None for 404, FetchError for anything else.
 
     An anonymous request that hits the rate limit is retried once with the
@@ -252,7 +266,7 @@ def _api(path):
     """
     try:
         with _open(_request(API + path), timeout=45) as response:
-            return json.loads(response.read().decode("utf-8"))
+            return _read_metadata(response, "GitHub", many)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return None
@@ -263,7 +277,7 @@ def _api(path):
                 "use public repositories without one.") from exc
         if exc.code in (403, 429):
             if _rate_limited(exc) and _use_cli_login():
-                return _api(path)
+                return _api(path, many=many)
             token, source = _token()
             hint = ("The request was made with the token from "
                     f"{source}; wait for the limit to reset, or pass --ref to "
@@ -278,11 +292,11 @@ def _api(path):
         raise FetchError("GitHub returned an unreadable JSON response") from exc
 
 
-def _api_url(url, what):
+def _api_url(url, what, *, many=False):
     """One call to another host's JSON API; None for 404."""
     try:
         with _open(_request(url, accept="application/json"), timeout=45) as response:
-            return json.loads(response.read().decode("utf-8"))
+            return _read_metadata(response, what, many)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return None
@@ -455,7 +469,7 @@ def _resolve_gitlab(owner, name, host, branch):
         return _commit_info(commit.get("id"), commit.get("committed_date"),
                             commit.get("title") or commit.get("message"))
 
-    releases = _api_url(f"{base}/releases?per_page=1", host) or []
+    releases = _api_url(f"{base}/releases?per_page=1", host, many=True) or []
     release = releases[0] if isinstance(releases, list) and releases else None
     tip = branch_tip(default)
     tracked = None
@@ -551,9 +565,9 @@ def known_refs(owner, name, limit=10):
             seen.add(ref)
             refs.append({"ref": ref, "kind": kind, "sha": sha})
 
-    for release in _api(f"/repos/{owner}/{name}/releases?per_page={limit}") or []:
+    for release in _api(f"/repos/{owner}/{name}/releases?per_page={limit}", many=True) or []:
         add(release.get("tag_name"), "release")
-    for tag in _api(f"/repos/{owner}/{name}/tags?per_page={limit}") or []:
+    for tag in _api(f"/repos/{owner}/{name}/tags?per_page={limit}", many=True) or []:
         add(tag.get("name"), "tag")
     repo = _api(f"/repos/{owner}/{name}") or {}
     default = repo.get("default_branch")
@@ -729,6 +743,28 @@ def archive_url(owner, name, ref, host="github.com"):
     return f"https://codeload.github.com/{owner}/{name}/tar.gz/{quoted}"
 
 
+def _unpack(payload, into):
+    # tarfile can stop before gzip checks the trailer, and treats an invalid
+    # later header as EOF. Validate both layers before writing any members.
+    with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as tar:
+        with gzip.GzipFile(fileobj=io.BytesIO(payload), mode="rb") as stream:
+            while block := stream.read(1024 * 1024):
+                if tar.tell() + len(block) > MAX_TAR_BYTES:
+                    raise FetchError("tar stream exceeds the 256 MB limit")
+                tar.write(block)
+        tar.seek(0)
+        with tarfile.open(fileobj=tar, mode="r:") as archive:
+            members = list(_safe_members(archive, into))
+            tar.seek(archive.offset)
+            if tar.read(2 * tarfile.BLOCKSIZE) != bytes(2 * tarfile.BLOCKSIZE):
+                raise tarfile.ReadError("missing or invalid end of tar archive")
+            into.mkdir(parents=True, exist_ok=True)
+            if hasattr(tarfile, "data_filter"):
+                archive.extractall(into, members=members, filter="data")
+            else:  # Older Python without extraction filters
+                archive.extractall(into, members=members)
+
+
 def download(owner, name, ref, into: Path, host="github.com"):
     """Download and unpack a repository at a ref. Returns the unpacked root.
 
@@ -781,17 +817,9 @@ def download(owner, name, ref, into: Path, host="github.com"):
         raise FetchError("archive is larger than 80 MB; refusing")
 
     try:
-        into.mkdir(parents=True, exist_ok=True)
-        with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as archive:
-            members = _safe_members(archive, into)
-            try:
-                # Python 3.12+: the 'data' filter also strips absolute paths and
-                # rejects links, complementing the checks in _safe_members.
-                archive.extractall(into, members=members, filter="data")
-            except TypeError:  # Python < 3.12 has no filter parameter
-                archive.extractall(into, members=members)
+        _unpack(payload, into)
         entries = [p for p in into.iterdir() if p.is_dir()]
-    except (tarfile.TarError, EOFError, zlib.error) as exc:
+    except (tarfile.TarError, EOFError, zlib.error, gzip.BadGzipFile) as exc:
         raise FetchError(f"the download from {what} was not a readable archive: {exc}") from exc
     except OSError as exc:
         raise FetchError(f"could not unpack the download from {what} into {into}: {exc}") from exc
