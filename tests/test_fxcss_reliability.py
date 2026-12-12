@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
+import zlib
 
 from PIL import Image
 from fxcss import cli, compare, complete, core, fetch, install, support
@@ -92,9 +93,60 @@ class Reliability(unittest.TestCase):
         self.manage("install", self.theme, expected=2)
         self.assertIn("symbolic link", self.log.getvalue())
         self.assertFalse(self.prefs.exists())
-        self.assertTrue(self.active.parent.is_symlink(), "original chrome/ link was not restored")
+        self.assertTrue(self.active.parent.is_symlink(), "install detached the original chrome/ link")
         self.assertTrue(self.active.samefile(original))
         self.assertEqual(original.read_bytes(), b"/* personal */")
+
+    def test_recovery_leaves_unrelated_linked_preferences_alone(self):
+        put(self.active, "/* original */")
+        self.manage("install", self.theme)
+        self.prefs.unlink()
+        personal = b'user_pref("personal", true);\r\n'
+        target = put(self.root / "shared.js", personal)
+        self.link(self.prefs, target)
+        self.manage("rollback")
+        self.assertEqual(self.active.read_bytes(), b"/* original */")
+        self.assertTrue(self.prefs.is_symlink() and self.prefs.samefile(target))
+        # The installed backup would have to reapply its preference block.
+        self.manage("rollback", expected=2)
+        self.assertIn("symbolic link", self.log.getvalue())
+        self.assertEqual(self.active.read_bytes(), b"/* original */")
+        self.assertTrue(self.prefs.is_symlink() and self.prefs.samefile(target))
+        install.adopt_theme(self.profile, str(self.theme),
+                            {"kind": "local", "path": str(self.theme)}, {})
+        self.manage("uninstall")
+        self.assertIsNone(install.read_manifest(self.profile))
+        self.assertTrue(self.prefs.is_symlink() and self.prefs.samefile(target))
+        self.assertEqual(target.read_bytes(), personal)
+
+    def test_recovery_cannot_detach_linked_preferences_with_a_managed_block(self):
+        put(self.active, "/* original */")
+        self.manage("install", self.theme)
+        target = self.root / "shared.js"
+        self.prefs.rename(target)
+        original = target.read_bytes()
+        self.link(self.prefs, target)
+        for operation in ("rollback", "uninstall"):
+            with self.subTest(operation=operation):
+                self.manage(operation, expected=2)
+                self.assertIn("symbolic link", self.log.getvalue())
+                self.assertTrue(self.prefs.is_symlink() and self.prefs.samefile(target))
+                self.assertEqual(target.read_bytes(), original)
+                self.assertEqual(self.active.read_bytes(), self.entry.read_bytes())
+
+    def test_recovery_cannot_move_a_linked_preference_target(self):
+        put(self.active, "/* original */")
+        put(self.entry.parent / "my-prefs.js", 'user_pref("personal", true);')
+        self.manage("install", self.theme)
+        self.prefs.unlink()
+        target = self.active.parent / "my-prefs.js"
+        self.link(self.prefs, target)
+        for operation in ("rollback", "uninstall"):
+            with self.subTest(operation=operation):
+                self.manage(operation, expected=2)
+                self.assertIn("symbolic link", self.log.getvalue())
+                self.assertTrue(self.prefs.is_symlink() and self.prefs.samefile(target))
+                self.assertEqual(target.read_bytes(), b'user_pref("personal", true);')
 
     def test_rollback_to_adoption_clears_new_prefs(self):
         original = b'user_pref("mine", true);\r\n'
@@ -335,6 +387,17 @@ class Reliability(unittest.TestCase):
             self.manage("install", "org/repo", "--ref", "v1", expected=2)
         self.assertFalse(self.active.parent.exists())
         self.assertFalse(self.prefs.exists())
+
+    def test_archive_extraction_errors_leave_profile_untouched(self):
+        for error in (zlib.error("corrupt stream"), OSError("disk full")):
+            with self.subTest(error=error), \
+                    patch.object(fetch, "_open", return_value=io.BytesIO(b"archive")), \
+                    patch.object(fetch.tarfile, "open") as archive:
+                archive.return_value.__enter__.return_value.extractall.side_effect = error
+                self.manage("install", "org/repo", "--ref", "v1", expected=2)
+                self.assertIn(str(error), self.log.getvalue())
+                self.assertFalse(self.active.parent.exists())
+                self.assertFalse(self.prefs.exists())
 
     def test_bad_forge_response_is_a_fetch_error(self):
         for url in ("org/repo", "https://codeberg.org/org/repo", "https://gitlab.com/org/repo"):

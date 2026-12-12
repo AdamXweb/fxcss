@@ -985,13 +985,11 @@ def _next_backup(profile, stamp):
             return candidate
 
 
-def _check_profile_links(profile):
-    # Replacing either entry would silently detach a user's shared files.
-    for name in ("chrome", "user.js"):
-        path = profile / name
-        if path.is_symlink():
-            raise RuntimeError(f"cannot safely replace the symbolic link {path}; "
-                               "use a profile with a local chrome directory and user.js")
+def _require_local(path):
+    """Reject a link before replacing, removing or writing through it."""
+    if path.is_symlink():
+        raise RuntimeError(f"cannot safely replace the symbolic link {path}. "
+                           f"Use a local copy of {path.name} for this operation.")
 
 
 def adopt_theme(profile, theme_id, source, match, stamp=None):
@@ -1015,8 +1013,8 @@ def adopt_theme(profile, theme_id, source, match, stamp=None):
     from . import __version__
 
     profile = Path(profile)
-    _check_profile_links(profile)
     chrome = profile / "chrome"
+    _require_local(chrome)
     if not (chrome / "userChrome.css").is_file():
         raise RuntimeError(f"no chrome/userChrome.css in {profile}")
     if (chrome / MANIFEST_NAME).exists():
@@ -1213,7 +1211,8 @@ def install_theme(theme_root, profile, theme_id, sheets=(), stamp=None,
                            f"under {theme_root}")
     if not profile.is_dir():
         raise RuntimeError(f"profile directory does not exist: {profile}")
-    _check_profile_links(profile)
+    _require_local(profile / "chrome")
+    _require_local(profile / "user.js")
     if on_collision not in ("stop", "theme"):
         raise ValueError(f"on_collision must be 'stop' or 'theme', not {on_collision!r}")
 
@@ -1515,6 +1514,9 @@ def _clean_prefs(work, profile, manifest):
     stripped = strip_user_js_block(text)
     if stripped == text:
         return None
+    # A linked file with no managed block needs no write and must not block
+    # recovery. Both unlinking it and replacing it would detach the link.
+    _require_local(user_js)
     if not stripped.strip() and (manifest or {}).get("user_js_created"):
         return _REMOVE_PREFS
     return _stage_prefs(work, user_js, stripped)
@@ -1527,6 +1529,14 @@ def _swap_profile(profile, replacement, outgoing, prefs, work):
     succeeds. If restoring either directory fails, retain staging as well.
     """
     active = profile / "chrome"
+    user_js = profile / "user.js"
+    if user_js.is_symlink():
+        # Moving a directory can break the link even when prefs need no edit.
+        target = user_js.resolve()
+        for tree in (active, replacement):
+            if tree is not None and target.is_relative_to(tree.resolve()):
+                raise RuntimeError(f"cannot move {tree} because the symbolic link "
+                                   f"{user_js} points into it")
     moved = activated = False
     try:
         if active.exists() or active.is_symlink():
@@ -1555,7 +1565,7 @@ def _swap_profile(profile, replacement, outgoing, prefs, work):
 def rollback_to(profile, backup, stamp=None):
     """Restore a backup and its preferences, undoing failed swaps or Ctrl-C."""
     profile = Path(profile)
-    _check_profile_links(profile)
+    _require_local(profile / "chrome")
     name = safe_backup_name(backup)
     if not name:
         raise RuntimeError(f"{backup!r} is not a backup name fxcss will "
@@ -1579,6 +1589,7 @@ def rollback_to(profile, backup, stamp=None):
                 summary["user_js"] = "removed"
         elif isinstance(block, str):
             user_js = profile / "user.js"
+            _require_local(user_js)
             existing = read_prefs(user_js) if user_js.is_file() else ""
             prefs = _stage_prefs(work, user_js, user_js_with_block(existing, block))
             summary["user_js"] = "restored"
@@ -1714,9 +1725,10 @@ def uninstall_theme(profile, stamp=None):
     restoring that backup puts the very same file back.
     """
     profile = Path(profile)
-    _check_profile_links(profile)
     chrome = profile / "chrome"
     manifest = read_manifest(profile)
+    if manifest:
+        _require_local(chrome)
     backups = [b for b in list_backups(profile) if not b["path"].is_symlink()]
     stamp = stamp or _timestamp()
     summary = {"removed": 0, "restored": None, "moved_aside": None,

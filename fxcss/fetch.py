@@ -37,6 +37,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path
 
 API = "https://api.github.com"
@@ -779,8 +780,8 @@ def download(owner, name, ref, into: Path, host="github.com"):
     if len(payload) > MAX_ARCHIVE_BYTES:
         raise FetchError("archive is larger than 80 MB; refusing")
 
-    into.mkdir(parents=True, exist_ok=True)
     try:
+        into.mkdir(parents=True, exist_ok=True)
         with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as archive:
             members = _safe_members(archive, into)
             try:
@@ -789,10 +790,12 @@ def download(owner, name, ref, into: Path, host="github.com"):
                 archive.extractall(into, members=members, filter="data")
             except TypeError:  # Python < 3.12 has no filter parameter
                 archive.extractall(into, members=members)
-    except (tarfile.TarError, EOFError) as exc:
+        entries = [p for p in into.iterdir() if p.is_dir()]
+    except (tarfile.TarError, EOFError, zlib.error) as exc:
         raise FetchError(f"the download from {what} was not a readable archive: {exc}") from exc
+    except OSError as exc:
+        raise FetchError(f"could not unpack the download from {what} into {into}: {exc}") from exc
 
-    entries = [p for p in into.iterdir() if p.is_dir()]
     if len(entries) == 1:
         return entries[0]  # hosts wrap everything in one directory
     return into
