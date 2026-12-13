@@ -712,11 +712,8 @@ fxcss rollback --to chrome.backup-20260817014202
 ```
 
 Installs and upgrades that replace an existing `chrome/` keep it as a
-`chrome.backup-*`. When the clock goes backwards, fxcss reuses the latest
-timestamp and increments the numeric suffix to preserve rollback order.
-Hand-named copies sort after timestamped backups and are exempt from pruning.
-Managed backups include the installation record, so the list can show what
-each one holds:
+`chrome.backup-*`. Managed backups include the installation record, so the
+list can show what each one holds:
 
 ```console
 $ fxcss rollback --list
@@ -747,7 +744,10 @@ That original is the reason upgrades chain rather than stack blindly. After
 five upgrades the newest backup holds *the theme*, not your files, so the
 manifest carries the original's name forward and `fxcss uninstall` still
 restores what you had before you ever ran fxcss (see
-[`upgrade --keep`](#fxcss-upgrade) for backup pruning).
+[`upgrade --keep`](#fxcss-upgrade) for backup pruning). When the clock goes
+backwards, fxcss reuses the latest timestamp and increments the numeric suffix
+to preserve rollback order. Hand-named copies sort after timestamped backups
+and are exempt from pruning.
 
 ### fxcss uninstall
 
