@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "dataUrl": "/firefox-updates/data-50f4a662e9675279.json",
+  "dataUrl": "/firefox-updates/data-b8113f85ee7435dd.json",
   "source": {
     "platform": "linux-x86_64",
     "archive": "archive.mozilla.org",
@@ -12,12 +12,12 @@
     "esr": "153.9.0esr",
     "releaseDate": "2026-07-21"
   },
-  "latestStable": "162.0",
-  "beta": "163.0b2",
+  "latestStable": "162.0.1",
+  "beta": "163.0b4",
   "releases": [
     {
       "id": "v163-beta",
-      "version": "163.0b2",
+      "version": "163.0b4",
       "major": 163,
       "fromVersion": "162.0",
       "fromMajor": 162,
@@ -28,12 +28,12 @@
           "counts": {
             "renames": 2,
             "removed": 59,
-            "added": 188,
+            "added": 189,
             "byKind": {
               "class": {
                 "renames": 1,
                 "removed": 36,
-                "added": 56
+                "added": 57
               },
               "id": {
                 "renames": 0,
@@ -445,6 +445,12 @@
             {
               "kind": "class",
               "name": "aitab-table-header-group",
+              "area": "Sidebar & AI",
+              "file": "aitab-table.css"
+            },
+            {
+              "kind": "class",
+              "name": "aitab-table-image",
               "area": "Sidebar & AI",
               "file": "aitab-table.css"
             },
@@ -1953,12 +1959,12 @@
           "counts": {
             "renames": 0,
             "removed": 0,
-            "added": 8,
+            "added": 9,
             "byKind": {
               "class": {
                 "renames": 0,
                 "removed": 0,
-                "added": 7
+                "added": 8
               },
               "id": {
                 "renames": 0,
@@ -2016,6 +2022,12 @@
               "name": "origin-row",
               "area": "DevTools",
               "file": "devtools-settings-local-mode.css"
+            },
+            {
+              "kind": "class",
+              "name": "toolbarbutton-icon-image",
+              "area": "DevTools",
+              "file": "toolbarbutton.css"
             },
             {
               "kind": "property",
