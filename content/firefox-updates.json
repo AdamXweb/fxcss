@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "dataUrl": "/firefox-updates/data-b8113f85ee7435dd.json",
+  "dataUrl": "/firefox-updates/data-02166cdf0b3b120c.json",
   "source": {
     "platform": "linux-x86_64",
     "archive": "archive.mozilla.org",
@@ -13,11 +13,11 @@
     "releaseDate": "2026-07-21"
   },
   "latestStable": "162.0.1",
-  "beta": "163.0b4",
+  "beta": "163.0b6",
   "releases": [
     {
       "id": "v163-beta",
-      "version": "163.0b4",
+      "version": "163.0b6",
       "major": 163,
       "fromVersion": "162.0",
       "fromMajor": 162,
@@ -27,17 +27,17 @@
         "chrome": {
           "counts": {
             "renames": 2,
-            "removed": 59,
+            "removed": 63,
             "added": 189,
             "byKind": {
               "class": {
                 "renames": 1,
-                "removed": 36,
+                "removed": 38,
                 "added": 57
               },
               "id": {
                 "renames": 0,
-                "removed": 13,
+                "removed": 15,
                 "added": 72
               },
               "property": {
@@ -112,6 +112,12 @@
               "name": "catastrophic-error",
               "area": "Panels & menus",
               "file": "ipprotection-status-box.css"
+            },
+            {
+              "kind": "class",
+              "name": "dir",
+              "area": "Toolkit widgets",
+              "file": "dirListing.css"
             },
             {
               "kind": "class",
@@ -199,6 +205,16 @@
               "name": "translations-panel-settings-gear-icon",
               "area": "Panels & menus",
               "file": "panel.css"
+            },
+            {
+              "kind": "class",
+              "name": "up",
+              "area": "Toolkit widgets",
+              "file": "dirListing.css",
+              "stillIn": [
+                "in-content",
+                "devtools"
+              ]
             },
             {
               "kind": "class",
@@ -295,6 +311,18 @@
               "name": "PanelUI-fxa-menu-all-profiles-button",
               "area": "Browser chrome",
               "file": "browser-profiles.js"
+            },
+            {
+              "kind": "id",
+              "name": "UI_goUp",
+              "area": "Toolkit widgets",
+              "file": "dirListing.css"
+            },
+            {
+              "kind": "id",
+              "name": "UI_showHidden",
+              "area": "Toolkit widgets",
+              "file": "dirListing.css"
             },
             {
               "kind": "id",
